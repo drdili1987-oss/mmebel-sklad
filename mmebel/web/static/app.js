@@ -1817,7 +1817,7 @@ async function transferFixSheet() {
       el("div", { class: "actions", style: "width:100%;margin-top:6px" },
         el("button", { class: "btn ghost", type: "button", on: { click: () => transferFixForm(t, close) } }, "Summani to'g'rilash"))));
     return el("div", {}, el("h2", {}, "Topshirishni tuzatish"),
-      el("p", { class: "muted small" }, "Tasdiqlangan topshirishda summa xato yozilgan bo'lsa tanlang. Faqat kamaytirish mumkin."),
+      el("p", { class: "muted small" }, "Tasdiqlangan topshirishda summa xato yozilgan bo'lsa tanlang. Summani kamaytirish ham, qayta oshirish ham mumkin."),
       d.items.length ? el("div", { class: "list" }, rows) : empty("Tasdiqlangan topshirish yo'q."));
   });
 }
@@ -1835,7 +1835,7 @@ function transferFixForm(t, closeList) {
       if (r) { close(); closeList(); refresh(); }
     });
     return el("div", {}, el("h2", {}, "Topshirilgan summani to'g'rilash"),
-      el("p", { class: "muted small" }, `${t.from_name} · hozir ${uzs(t.amount)}. Haqiqatda topshirilgan summani yozing.`),
+      el("p", { class: "muted small" }, `${t.from_name} · hozir ${uzs(t.amount)}. Haqiqatda topshirilgan summani yozing. 0 — topshirish umuman bo'lmagan.`),
       field("To'g'ri summa (ming so'm)", amountU.node), el("div", { class: "actions" }, btn));
   });
 }

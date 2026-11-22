@@ -939,8 +939,8 @@ class WorkerService:
         return dict(res, amount=amt, text=text)
 
     async def fix_transfer(self, actor_id, actor_name: str, tid: str, new_amount) -> dict:
-        """Admin: tasdiqlangan topshirishning noto'g'ri summasini kamaytirib to'g'rilaydi.
-        Topshiruvchi kassasi o'sha farqqa ko'payadi, qabul qilgan omborchi kassasi kamayadi; tarix saqlanadi.
+        """Admin: tasdiqlangan topshirishning noto'g'ri summasini to'g'rilaydi (kamaytirish yoki qayta oshirish).
+        Kamaytirilsa topshiruvchi kassasi o'sha farqqa ko'payadi, qabul qilgan omborchiniki kamayadi (oshirilsa — teskarisi); tarix saqlanadi.
         Haqiqatda yechilgan/qo'shilgan summa kassa jurnalidan olinadi (tasdiq paytida kassa yetmay kamroq yechilgan bo'lishi mumkin)."""
         if not is_valid_key(tid):
             raise NotFound("Topshirish topilmadi.")
@@ -958,8 +958,11 @@ class WorkerService:
         if not any(v.get("kind") == "transfer_out" for _, v in out_log):
             raise ServiceError("Bu topshirishning kassa yozuvi topilmadi (eski tizim yozuvi) — qo'lda tuzatish kerak.")
         old = -sum(int(v.get("amount") or 0) for _, v in out_log)      # yechilgan summa, oldingi tuzatishlar hisobga olingan
-        if new >= old:
-            raise ServiceError(f"Faqat kamaytirib to'g'rilash mumkin. Hozirgi topshirilgan summa: {fmt_uzs(old)}.")
+        if new == old:
+            raise ServiceError(f"Summa o'zgarmagan. Hozirgi topshirilgan summa: {fmt_uzs(old)}.")
+        if new > old and new - old > await self.balance(rec["from_holder"]):
+            raise ServiceError(f"Topshiruvchi kassasida {fmt_uzs(await self.balance(rec['from_holder']))} bor — "
+                               f"topshirilgan summani {fmt_uzs(new - old)} ga oshirib bo'lmaydi.")
         recv_holder = staff_holder(rec["resolved_by"]) if rec.get("resolved_role") == ROLE_OMBORCHI else None
         diff = old - new
 

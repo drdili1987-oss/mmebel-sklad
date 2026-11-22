@@ -722,7 +722,7 @@ async def test_transfer_fix_after_wrong_amount(client):  # noqa: F811
     # faqat admin tuzatadi
     for who in (OMBOR, WORKER_UID):
         assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(who), json={"amount": 4000})).status == 403
-    # faqat kamaytirish mumkin; chegaradan oshmaydi
+    # chegaradan oshmaydi
     r = await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4_000_000})
     assert r.status == 400
     r = await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4000})
@@ -768,3 +768,27 @@ async def test_top_dealers_in_dashboard(client):  # noqa: F811
     assert [(x["client"], x["orders"]) for x in d["top_dealers"]] == [("Comfort", 3), ("Umid", 2), ("Sardor", 1)]
     assert d["top_dealers_all"][0]["client"] == "Comfort" and d["top_dealers"][0]["items"] == 3
     assert (await client.get("/api/dashboard/full", headers=hdr(OMBOR))).status == 403
+
+
+async def test_transfer_fix_can_raise_back(client):  # noqa: F811
+    """Admin adashib 0 ga tushirib qo'ysa, haqiqiy summaga qaytara oladi."""
+    from mmebel.services.workers import staff_holder, worker_holder
+    fake_photo_bot(client)
+    svc = client.app["services"].workers
+    wid = await make_worker(client)
+    oid = (await (await new_order(client, "001", collect=300)).json())["id"]
+    await client.post(f"/api/orders/{oid}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
+                      json={"correct": False, "amount": 4000, "method": "naqd", "note": "4 mln"})
+    t = await (await client.post("/api/w/transfer", headers=hdr(WORKER_UID), json={"to": "omborchi"})).json()
+    tid = t["transfer_id"]
+    await client.post(f"/api/cash/transfers/{tid}/resolve", headers=hdr(OMBOR), json={"approve": True})
+    w_h, o_h = worker_holder(wid), staff_holder(OMBOR)
+    assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 0})).status == 200
+    assert await svc.balance(w_h) == 4_000_000 and await svc.balance(o_h) == 0
+    # 0 dan 4 mlngacha qaytarish
+    assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4000})).status == 200
+    assert await svc.balance(w_h) == 0 and await svc.balance(o_h) == 4_000_000
+    # kassada pul yetmasa oshirib bo'lmaydi
+    assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 5000})).status == 400
+    assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4000})).status == 400
