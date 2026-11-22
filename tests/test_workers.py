@@ -792,3 +792,11 @@ async def test_transfer_fix_can_raise_back(client):  # noqa: F811
     # kassada pul yetmasa oshirib bo'lmaydi
     assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 5000})).status == 400
     assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4000})).status == 400
+
+
+async def test_sales_stats_include_dealers(client):  # noqa: F811
+    for i, name in enumerate(["Comfort", "Comfort", "Umid"], 1):
+        await new_order(client, f"{i:03d}", client_name=name)
+    d = await (await client.get("/api/sales", headers=hdr(ADMIN))).json()
+    assert [(x["client"], x["orders"]) for x in d["items"][0]["dealers"]] == [("Comfort", 2), ("Umid", 1)]
+    assert (await client.get("/api/sales", headers=hdr(OMBOR))).status == 403

@@ -1245,6 +1245,14 @@ async function viewMoreSection() {
       holder.appendChild(el("div", { class: "list" }, m.items.slice(0, 10).map((i) => el("div", { class: "row" },
         el("div", { class: "grow" }, el("b", {}, plabel(i)), el("div", { class: "bar" }, el("i", { style: `width:${Math.round(i.count / max * 100)}%` }))),
         el("div", { class: "end" }, `${i.count} ta`)))));
+      if ((m.dealers || []).length) {
+        const dmax = Math.max(1, ...m.dealers.map((x) => x.orders));
+        holder.appendChild(el("div", { class: "section-title" }, `${m.month} — eng ko'p zakaz bergan dillerlar`));
+        holder.appendChild(el("div", { class: "list" }, m.dealers.map((x) => el("div", { class: "row" },
+          el("div", { class: "grow" }, el("b", {}, x.client), el("div", { class: "bar" }, el("i", { style: `width:${Math.round(x.orders / dmax * 100)}%` })),
+            el("div", { class: "sub" }, `${x.items} ta mebel · ${money(x.revenue)}`)),
+          el("div", { class: "end" }, `${x.orders} ta zakaz`)))));
+      }
     });
   } else if (S.moreSeg === "users") { await usersSection(holder); }
   else if (S.moreSeg === "settings") { await settingsSection(holder); }

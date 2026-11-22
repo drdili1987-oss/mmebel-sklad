@@ -120,17 +120,26 @@ class ReportService:
         orders = await self._orders_with_archive()
         stats: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         revenue: dict[str, float] = defaultdict(float)
+        dealers: dict[str, dict[str, dict]] = defaultdict(dict)
         for o in orders.values():
             if o.get("status") == ST_CANCELLED:
                 continue
             m = str(o.get("created_at", ""))[:7] or o.get("month") or "Avvalgi"
             stats[m][o.get("product_id", "—")] += order_amount(o)
             revenue[m] += order_gross(o)
+            from .finance import order_client
+            c = order_client(o) or "—"
+            a = dealers[m].setdefault(c, {"client": c, "orders": 0, "items": 0, "revenue": 0.0})
+            a["orders"] += 1
+            a["items"] += order_amount(o)
+            a["revenue"] += order_gross(o)
         out = []
         for m in sorted(stats, reverse=True)[:months]:
             items = sorted(stats[m].items(), key=lambda x: x[1], reverse=True)
             out.append({"month": m, "total": sum(v for _, v in items), "revenue": money(revenue[m]),
-                        "items": [{"product_id": k, "count": v} for k, v in items]})
+                        "items": [{"product_id": k, "count": v} for k, v in items],
+                        "dealers": [{**d, "revenue": money(d["revenue"])} for d in sorted(
+                            dealers[m].values(), key=lambda r: (-r["orders"], -r["items"], r["client"].lower()))[:10]]})
         return out
 
     async def top_dealers(self, month: str | None = None, limit: int = 8) -> list[dict]:
