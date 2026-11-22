@@ -189,6 +189,13 @@ function render() {
     (h) => d.top_models.length ? hbars(h, d.top_models.map((x) => ({ name: x.product_id, value: x.count })))
       : h.replaceChildren(el("div", { class: "empty-s" }, "Shu oyda buyurtma yo'q.")), null);
 
+  const dealerRows = (rows) => table(["Diller", "Zakaz", "Mebel", "Summa"], rows.map((r) => [
+    el("td", {}, r.client), el("td", { class: "n" }, int(r.orders)), el("td", { class: "n" }, int(r.items)), el("td", { class: "n" }, money(r.revenue))]));
+  const dealerCard = card("span-4", "Eng ko'p zakaz bergan dillerlar", "Shu oy, zakaz soni (jadvalda — barcha vaqt)",
+    (h) => d.top_dealers.length ? hbars(h, d.top_dealers.map((x) => ({ name: x.client, value: x.orders })))
+      : h.replaceChildren(el("div", { class: "empty-s" }, "Shu oyda zakaz yo'q.")),
+    () => dealerRows(d.top_dealers_all || []));
+
   const debtCard = card("span-4", "Eng katta qarzlar", `${s.debtors} ta diller · jami ${money(s.debt_total)}`,
     (h) => d.debts.length ? hbars(h, d.debts.map((x) => ({ name: x.client, value: x.debt })), money)
       : h.replaceChildren(el("div", { class: "empty-s" }, "Qarzdor diller yo'q.")), null);
@@ -201,7 +208,7 @@ function render() {
       : el("div", { class: "empty-s" }, "Hammasi o'z vaqtida."));
 
   const dueRows = [...d.due_today.map((o) => ({ ...o, when: "Bugun" })), ...d.tomorrow.map((o) => ({ ...o, when: "Ertaga" }))];
-  const dueCard = el("section", { class: "card span-4" },
+  const dueCard = el("section", { class: "card span-8" },
     el("div", { class: "card-head" }, el("div", {}, el("h2", {}, "Bugun va ertaga topshiriladi"),
       el("div", { class: "sub" }, `${d.due_today.length} ta bugun · ${d.tomorrow.length} ta ertaga`))),
     dueRows.length ? table(["Mebel", "Diller", "Qachon"], dueRows.map((o) => [
@@ -215,13 +222,13 @@ function render() {
       el("td", { class: "code" }, p.name), el("td", { class: "n" + (p.qty <= 0 ? " late" : "") }, `${p.qty} ta`)]))
       : el("div", { class: "empty-s" }, "Hamma mebel yetarli."));
 
-  const recentCard = el("section", { class: "card span-8" },
+  const recentCard = el("section", { class: "card span-12" },
     el("div", { class: "card-head" }, el("div", {}, el("h2", {}, "So'nggi yetkazishlar"))),
     d.recent.length ? table(["Sana", "Mebel", "Diller", "Haydovchi"], d.recent.map((r) => [
       el("td", {}, r.date), el("td", { class: "code" }, `${plabel(r)} ×${r.amount}`), el("td", {}, r.client), el("td", { class: "n" }, r.driver)]))
       : el("div", { class: "empty-s" }, "Hali yetkazish yo'q."));
 
-  const all = [...cards, ...second, revCard, stCard, delCard, topCard, debtCard, lateCard, dueCard, stockCard, recentCard];
+  const all = [...cards, ...second, revCard, stCard, delCard, topCard, debtCard, dealerCard, lateCard, dueCard, stockCard, recentCard];
   grid.replaceChildren(...all);
   all.forEach((c) => c._draw && c._draw());
   document.getElementById("updated").textContent = `Oxirgi yangilanish: ${d.generated_at} · har daqiqada avtomatik`;

@@ -561,6 +561,17 @@ class WorkerService:
     async def resolve_edit(self, actor_id, actor_name: str, pay_id: str, approve: bool) -> dict:
         if not is_valid_key(pay_id):
             raise NotFound("To'lov topilmadi.")
+        if approve:   # tuzatish kassani minusga tushirsa (pul allaqachon topshirib yuborilgan) — avval topshirishni tuzatish kerak
+            cur = await self.store.get(f"wpay/{pay_id}")
+            rq = (cur or {}).get("edit_req") or {} if isinstance(cur, dict) else {}
+            if rq.get("status") == "pending" and cur.get("method") == "naqd" and cur.get("worker_id"):
+                d_uzs = (int(rq["new_uzs"]) - int(rq["old_uzs"]) if rq.get("new_uzs") is not None
+                         else int(round((money(rq.get("new_amount")) - money(rq.get("old_amount"))) * 1000)))
+                bal = await self.balance(worker_holder(cur["worker_id"]))
+                if d_uzs < 0 and bal + d_uzs < 0:
+                    raise Conflict(f"Yig'uvchi kassasida {fmt_uzs(bal)} bor, tuzatish uni {fmt_uzs(-d_uzs)} ga kamaytiradi — "
+                                   "kassa minusga tushadi. Pul allaqachon topshirib yuborilgan: avval «Topshirishni tuzatish» "
+                                   "orqali topshirilgan summani to'g'rilang, so'ng buni tasdiqlang.")
         snap: dict = {}
 
         def tx(cur):
@@ -926,6 +937,49 @@ class WorkerService:
         await self.store.push("cash_journal", {"transfer_id": tid, "text": text, "amount": amt,
                                                "ts": res["resolved_at"]})
         return dict(res, amount=amt, text=text)
+
+    async def fix_transfer(self, actor_id, actor_name: str, tid: str, new_amount) -> dict:
+        """Admin: tasdiqlangan topshirishning noto'g'ri summasini kamaytirib to'g'rilaydi.
+        Topshiruvchi kassasi o'sha farqqa ko'payadi, qabul qilgan omborchi kassasi kamayadi; tarix saqlanadi.
+        Haqiqatda yechilgan/qo'shilgan summa kassa jurnalidan olinadi (tasdiq paytida kassa yetmay kamroq yechilgan bo'lishi mumkin)."""
+        if not is_valid_key(tid):
+            raise NotFound("Topshirish topilmadi.")
+        rec = await self.store.get(f"cash_transfers/{tid}")
+        if not isinstance(rec, dict) or rec.get("status") != "approved":
+            raise NotFound("Tasdiqlangan topshirish topilmadi.")
+        ming = parse_number(new_amount)
+        if ming is None or ming < 0:
+            raise ServiceError("To'g'ri summani kiriting (ming so'mda; 0 — topshirish umuman bo'lmagan).")
+        if ming > MAX_MING:
+            raise ServiceError(AMOUNT_TOO_BIG)
+        new = int(round(ming * 1000))
+        out_log = [(k, v) for k, v in iter_records(await self.store.get(f"cash_log_uzs/{rec['from_holder']}") or {})
+                   if v.get("transfer_id") == tid and v.get("kind") in ("transfer_out", "transfer_fix")]
+        if not any(v.get("kind") == "transfer_out" for _, v in out_log):
+            raise ServiceError("Bu topshirishning kassa yozuvi topilmadi (eski tizim yozuvi) — qo'lda tuzatish kerak.")
+        old = -sum(int(v.get("amount") or 0) for _, v in out_log)      # yechilgan summa, oldingi tuzatishlar hisobga olingan
+        if new >= old:
+            raise ServiceError(f"Faqat kamaytirib to'g'rilash mumkin. Hozirgi topshirilgan summa: {fmt_uzs(old)}.")
+        recv_holder = staff_holder(rec["resolved_by"]) if rec.get("resolved_role") == ROLE_OMBORCHI else None
+        diff = old - new
+
+        def tx(cur):
+            if not isinstance(cur, dict) or cur.get("status") != "approved" or int(cur.get("fixed_total", 0)) != int(rec.get("fixed_total", 0)):
+                raise Conflict("Bu topshirish hozirgina o'zgartirilgan. Sahifani yangilang.")
+            hist = [*(cur.get("fix_history") or []), {"from": old, "to": new, "by": actor_name, "at": now_str()}]
+            return dict(cur, amount=new, unit="uzs", fix_history=hist, fixed_total=int(cur.get("fixed_total", 0)) + diff)
+
+        await run_tx(self.store, f"cash_transfers/{tid}", tx)
+        day = human_date(now_str())
+        text = (f"{day}: admin {actor_name} topshirishni tuzatdi — {rec['from_name']}: "
+                f"{fmt_uzs(old)} → {fmt_uzs(new)}")
+        await self._cash_add(rec["from_holder"], diff, {"kind": "transfer_fix", "transfer_id": tid, "text": text})
+        if recv_holder:
+            await self._cash_add(recv_holder, -diff, {"kind": "transfer_fix", "transfer_id": tid, "text": text})
+        await self.store.push("cash_journal", {"transfer_id": tid, "text": text, "amount": new, "ts": now_str()})
+        await self._audit(actor_id, "transfer_fix", {"transfer_id": tid, "from": old, "to": new})
+        return {"transfer_id": tid, "old": old, "new": new, "from_holder": rec["from_holder"],
+                "from_name": rec.get("from_name", ""), "receiver": recv_holder, "text": text}
 
     async def summary(self) -> dict:
         """Admin/omborchi: barcha yig'uvchilar kassasi + shu oy statistikasi."""

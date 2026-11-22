@@ -133,6 +133,23 @@ class ReportService:
                         "items": [{"product_id": k, "count": v} for k, v in items]})
         return out
 
+    async def top_dealers(self, month: str | None = None, limit: int = 8) -> list[dict]:
+        """Eng ko'p zakaz bergan dillerlar (bekor qilinganlarsiz, arxiv bilan). `month` — 'YYYY-MM'; None — barcha vaqt."""
+        from .finance import order_client
+        agg: dict[str, dict] = {}
+        for o in (await self._orders_with_archive()).values():
+            if o.get("status") == ST_CANCELLED:
+                continue
+            if month and (str(o.get("created_at", ""))[:7] or o.get("month") or "Avvalgi") != month:
+                continue
+            c = order_client(o) or "—"
+            a = agg.setdefault(c, {"client": c, "orders": 0, "items": 0, "revenue": 0.0})
+            a["orders"] += 1
+            a["items"] += order_amount(o)
+            a["revenue"] += order_gross(o)
+        rows = sorted(agg.values(), key=lambda r: (-r["orders"], -r["items"], r["client"].lower()))
+        return [{**r, "revenue": money(r["revenue"])} for r in rows[:limit]]
+
     async def production_plan(self) -> list[dict]:
         """Xodimlar uchun: tayyorlanishi kerak bo'lgan mebellar modeli bo'yicha jamlangan."""
         agg: dict[str, dict] = {}
@@ -186,6 +203,8 @@ async def admin_dashboard(services) -> dict:
                 "orders": sales.get(m, {}).get("total", 0)} for m in months]
     cur = sales.get(months[-1], {"items": []})
     top_models = cur["items"][:8]
+    top_dealers = await reports.top_dealers(months[-1])
+    top_dealers_all = await reports.top_dealers(None)
 
     # So'nggi 30 kun yetkazishlar (kunlar bo'yicha)
     deliveries = []
@@ -244,6 +263,8 @@ async def admin_dashboard(services) -> dict:
         "revenue": revenue,
         "deliveries": list(per_day.values()),
         "top_models": top_models,
+        "top_dealers": top_dealers,
+        "top_dealers_all": top_dealers_all,
         "debts": debts[:10],
         "overdue": overdue[:15],
         "due_today": due_today[:15],

@@ -1457,6 +1457,8 @@ async function viewWorkers(target) {
       return row;
     })));
   }
+  if (isAdmin) view.appendChild(el("div", { class: "actions", style: "margin:10px 0" },
+    el("button", { class: "btn ghost", type: "button", on: { click: () => transferFixSheet() } }, "🛠 Topshirishni tuzatish")));
   // Omborchining o'z kassasi (yig'uvchilardan qabul qilgani) -> adminga
   if (S.me.role === "omborchi") {
     view.appendChild(el("div", { class: "section-title" }, "Mening kassam"));
@@ -1799,6 +1801,42 @@ function handoverSheet(o, mode) {
       extra || defectMode ? null : el("div", {}, el("p", { style: "font-weight:600;margin:8px 2px" }, "Mebelning qoldiq summasi to'g'ri olindimi?"),
         chips([true, false], null, pick, (x) => (x ? "✅ Ha" : "❌ Yo'q"))),
       form);
+  });
+}
+
+/* Admin: tasdiqlangan topshirishda summa noto'g'ri yozilgan bo'lsa (masalan 4 mlrd o'rniga 4 mln) — kamaytirib to'g'rilaydi.
+   Topshiruvchi kassasi ko'payadi, qabul qilgan omborchi kassasi kamayadi. */
+async function transferFixSheet() {
+  let d;
+  try { d = await api("GET", "/api/cash/transfers"); } catch (e) { toast(e.message, true); return; }
+  sheet((close) => {
+    const rows = d.items.map((t) => el("div", { class: "row", style: "flex-wrap:wrap" },
+      el("div", { class: "grow" }, el("div", { style: "font-weight:600" }, `${t.from_name} → ${t.resolved_name || (t.to_role === "admin" ? "admin" : "omborchi")}`),
+        el("div", { class: "sub" }, `${fdate(t.resolved_at || t.ts)}${(t.fix_history || []).length ? " · tuzatilgan" : ""}`)),
+      el("div", { class: "end" }, el("b", {}, uzs(t.amount))),
+      el("div", { class: "actions", style: "width:100%;margin-top:6px" },
+        el("button", { class: "btn ghost", type: "button", on: { click: () => transferFixForm(t, close) } }, "Summani to'g'rilash"))));
+    return el("div", {}, el("h2", {}, "Topshirishni tuzatish"),
+      el("p", { class: "muted small" }, "Tasdiqlangan topshirishda summa xato yozilgan bo'lsa tanlang. Faqat kamaytirish mumkin."),
+      d.items.length ? el("div", { class: "list" }, rows) : empty("Tasdiqlangan topshirish yo'q."));
+  });
+}
+function transferFixForm(t, closeList) {
+  sheet((close) => {
+    const amountU = uzsInput({ limit: true });
+    const btn = el("button", { class: "btn", type: "button" }, "To'g'rilash");
+    amountU.guard(btn);
+    btn.addEventListener("click", async () => {
+      if (amountU.over()) { toast(UZS_MAX_MSG, true); return; }
+      const v = amountU.value();
+      if (isNaN(v) || v < 0) { toast("To'g'ri summani kiriting (ming so'mda).", true); return; }
+      if (!(await confirmDlg(`${t.from_name}: ${uzs(t.amount)} → ${uzs(Math.round(v * 1000))}. Ikkala kassa qayta hisoblanadi. Tasdiqlaysizmi?`))) return;
+      const r = await act(btn, () => api("POST", `/api/cash/transfers/${encodeURIComponent(t.id)}/fix`, { amount: v }), "To'g'rilandi");
+      if (r) { close(); closeList(); refresh(); }
+    });
+    return el("div", {}, el("h2", {}, "Topshirilgan summani to'g'rilash"),
+      el("p", { class: "muted small" }, `${t.from_name} · hozir ${uzs(t.amount)}. Haqiqatda topshirilgan summani yozing.`),
+      field("To'g'ri summa (ming so'm)", amountU.node), el("div", { class: "actions" }, btn));
   });
 }
 

@@ -694,3 +694,77 @@ async def test_max_amount_limit_on_edit(client):  # noqa: F811
     r = await client.post(f"/api/w/pay/{pay['pay_id']}/edit", headers=hdr(WORKER_UID),
                           json={"amount": 100_001, "note": "xato"})
     assert r.status == 400 and "100 000 000 so'mdan oshib ketdi" in (await r.json())["error"]
+
+
+async def test_transfer_fix_after_wrong_amount(client):  # noqa: F811
+    """4 mlrd xato yozilib topshirilgan, keyin 4 mlnga to'g'rilangan holat: ikkala kassa to'g'rilanadi."""
+    from mmebel.services.workers import staff_holder, worker_holder
+    fake_photo_bot(client)
+    svc = client.app["services"].workers
+    wid = await make_worker(client)
+    oid = (await (await new_order(client, "001", collect=300)).json())["id"]
+    await client.post(f"/api/orders/{oid}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    r = await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
+                          json={"correct": False, "amount": 4000, "method": "naqd", "note": "haqiqiy 4 mln"})
+    assert r.status == 200, await r.text()
+    w_h, o_h = worker_holder(wid), staff_holder(OMBOR)
+    # xato holatni tiklaymiz: kassada 4 mlrd bo'lgan, omborchi 4 mlrd qabul qilgan
+    await svc._cash_add(w_h, 3_996_000_000, {"kind": "test", "text": "xato"})
+    t = await (await client.post("/api/w/transfer", headers=hdr(WORKER_UID), json={"to": "omborchi", "amount": 4_000_000})).json()
+    r = await client.post(f"/api/cash/transfers/{t['transfer_id']}/resolve", headers=hdr(OMBOR), json={"approve": True})
+    assert r.status == 200, await r.text()
+    assert await svc.balance(w_h) == 0 and await svc.balance(o_h) == 4_000_000_000
+    # tahrir 4 mln ga tushirilgan va tasdiqlangan: yig'uvchi kassasi minusga tushgan
+    await svc._cash_add(w_h, -3_996_000_000, {"kind": "test", "text": "tahrir"})
+    assert await svc.balance(w_h) == -3_996_000_000
+
+    tid = t["transfer_id"]
+    # faqat admin tuzatadi
+    for who in (OMBOR, WORKER_UID):
+        assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(who), json={"amount": 4000})).status == 403
+    # faqat kamaytirish mumkin; chegaradan oshmaydi
+    r = await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4_000_000})
+    assert r.status == 400
+    r = await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4000})
+    assert r.status == 200, await r.text()
+    assert await svc.balance(w_h) == 0 and await svc.balance(o_h) == 4_000_000      # to'g'ri: 4 mln
+    rec = await client.app["services"].store.get(f"cash_transfers/{tid}")
+    assert rec["amount"] == 4_000_000 and rec["fix_history"][0]["from"] == 4_000_000_000
+    # ikkinchi marta o'sha summaga — rad
+    assert (await client.post(f"/api/cash/transfers/{tid}/fix", headers=hdr(ADMIN), json={"amount": 4000})).status == 400
+    done = await (await client.get("/api/cash/transfers", headers=hdr(ADMIN))).json()
+    assert [x["id"] for x in done["items"]] == [tid]
+    assert (await client.get("/api/cash/transfers", headers=hdr(OMBOR))).status == 403
+
+
+async def test_edit_blocked_when_cash_already_handed_over(client):  # noqa: F811
+    from mmebel.services.workers import worker_holder
+    fake_photo_bot(client)
+    svc = client.app["services"].workers
+    wid = await make_worker(client)
+    oid = (await (await new_order(client, "001", collect=300)).json())["id"]
+    await client.post(f"/api/orders/{oid}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
+                      json={"correct": False, "amount": 4000, "method": "naqd", "note": "4 mln"})
+    t = await (await client.post("/api/w/transfer", headers=hdr(WORKER_UID), json={"to": "omborchi"})).json()
+    await client.post(f"/api/cash/transfers/{t['transfer_id']}/resolve", headers=hdr(OMBOR), json={"approve": True})
+    pay = (await svc.payments(order_id=oid))[0]
+    r = await client.post(f"/api/w/pay/{pay['pay_id']}/edit", headers=hdr(WORKER_UID), json={"amount": 1000, "note": "xato"})
+    assert r.status == 200, await r.text()
+    r = await client.post(f"/api/wpay/{pay['pay_id']}/edit/resolve", headers=hdr(ADMIN), json={"approve": True})
+    assert r.status == 409 and "Topshirishni tuzatish" in (await r.json())["error"]
+    assert await svc.balance(worker_holder(wid)) == 0                      # hech narsa o'zgarmadi
+    # avval topshirish to'g'rilanadi, keyin tahrir tasdiqlanadi
+    assert (await client.post(f"/api/cash/transfers/{t['transfer_id']}/fix", headers=hdr(ADMIN), json={"amount": 1000})).status == 200
+    r = await client.post(f"/api/wpay/{pay['pay_id']}/edit/resolve", headers=hdr(ADMIN), json={"approve": True})
+    assert r.status == 200, await r.text()
+    assert await svc.balance(worker_holder(wid)) == 0
+
+
+async def test_top_dealers_in_dashboard(client):  # noqa: F811
+    for i, name in enumerate(["Comfort", "Comfort", "Comfort", "Umid", "Umid", "Sardor"], 1):
+        assert (await new_order(client, f"{i:03d}", client_name=name)).status == 201
+    d = await (await client.get("/api/dashboard/full", headers=hdr(ADMIN))).json()
+    assert [(x["client"], x["orders"]) for x in d["top_dealers"]] == [("Comfort", 3), ("Umid", 2), ("Sardor", 1)]
+    assert d["top_dealers_all"][0]["client"] == "Comfort" and d["top_dealers"][0]["items"] == 3
+    assert (await client.get("/api/dashboard/full", headers=hdr(OMBOR))).status == 403

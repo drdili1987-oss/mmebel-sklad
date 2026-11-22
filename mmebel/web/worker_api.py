@@ -359,6 +359,24 @@ async def transfer_resolve(request):
     return web.json_response(res)
 
 
+@routes.get("/api/cash/transfers")
+@requires(ROLE_ADMIN)
+async def transfers_done(request):
+    """Tasdiqlangan topshirishlar (admin tuzatishi uchun), yangilari tepada."""
+    rows = await S(request).workers.transfers(status="approved")
+    return web.json_response({"items": rows[:40]})
+
+
+@routes.post("/api/cash/transfers/{tid}/fix")
+@requires(ROLE_ADMIN)
+async def transfer_fix(request):
+    d = await body(request)
+    u = request["user"]
+    res = await S(request).workers.fix_transfer(actor(request), u.full_name or str(u.id),
+                                                request.match_info["tid"], d.get("amount"))
+    return web.json_response(res)
+
+
 @routes.post("/api/cash/transfer")
 @requires(ROLE_OMBORCHI)
 async def staff_transfer(request):
