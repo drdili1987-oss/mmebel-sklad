@@ -657,3 +657,40 @@ async def test_worker_sees_no_dollars(client):  # noqa: F811
     assert not ({"paid", "left", "collect", "rate", "expected"} & set(keys(me)))     # yig'uvchiga dollar/kurs maydonlari chiqmaydi
     d = me["done"][0]
     assert d["paid_uzs"] == 300_000 and d["collect_uzs"] == 300_000
+
+
+async def test_max_amount_limit_100_million(client):  # noqa: F811
+    """Yig'uvchi 100 000 000 so'mdan ko'p summa yoza olmaydi (ming so'mda 100 000 dan ko'p)."""
+    fake_photo_bot(client)
+    wid = await make_worker(client)
+    oid = (await (await new_order(client, "001", collect=300)).json())["id"]
+    assert (await client.post(f"/api/orders/{oid}/assign", headers=hdr(OMBOR), json={"worker_id": wid})).status == 200
+    url = f"/api/w/orders/{oid}/handover"
+    for bad in (100_001, 100_000_000, 1_000_000):          # ortiqcha nollar
+        r = await client.post(url, headers=hdr(WORKER_UID),
+                              json={"correct": False, "amount": bad, "method": "naqd", "note": "xato"})
+        assert r.status == 400, bad
+        assert "100 000 000 so'mdan oshib ketdi" in (await r.json())["error"]
+    # hech narsa yozilmadi, buyurtma yig'uvchida qoldi
+    me = await (await client.get("/api/w/me", headers=hdr(WORKER_UID))).json()
+    assert any(o["id"] == oid for o in me["active"])
+    # aynan chegara (100 000 ming = 100 000 000 so'm) qabul qilinadi
+    r = await client.post(url, headers=hdr(WORKER_UID),
+                          json={"correct": False, "amount": 100_000, "method": "naqd", "note": "to'liq"})
+    assert r.status == 200, await r.text()
+    pays = await client.app["services"].workers.payments(order_id=oid)
+    assert len(pays) == 1 and pays[0]["uzs"] == 100_000_000
+
+
+async def test_max_amount_limit_on_edit(client):  # noqa: F811
+    fake_photo_bot(client)
+    wid = await make_worker(client)
+    oid = (await (await new_order(client, "001", collect=300)).json())["id"]
+    await client.post(f"/api/orders/{oid}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    r = await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
+                          json={"correct": True, "amount": 300, "method": "naqd"})
+    assert r.status == 200, await r.text()
+    pay = (await client.app["services"].workers.payments(order_id=oid))[0]
+    r = await client.post(f"/api/w/pay/{pay['pay_id']}/edit", headers=hdr(WORKER_UID),
+                          json={"amount": 100_001, "note": "xato"})
+    assert r.status == 400 and "100 000 000 so'mdan oshib ketdi" in (await r.json())["error"]

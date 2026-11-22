@@ -170,21 +170,32 @@ function uzsUsd(v) {   // so'm; admin uchun qavsda dollar ekvivalenti (joriy kur
   const t = uzs(v);
   return S.me && S.me.role === "admin" && FX_RATE ? `${t} (${money(v / FX_RATE)})` : t;
 }
+const UZS_MAX = 100000000;   // serverdagi MAX_UZS bilan bir xil (workers.py)
+const UZS_MAX_MSG = "❌ Xatolik: Kiritilgan summa 100 000 000 so'mdan oshib ketdi. Bu noreal narx! Iltimos, kiritilgan raqamlarni tekshirib qaytadan yozing.";
 function uzsInput(opts) {
   const o = opts || {};
   const input = el("input", { type: "number", min: "0", step: "any", inputmode: "decimal", placeholder: o.placeholder || "Ming so'mda. Masalan: 48 534", "data-autofocus": o.autofocus ? "" : null });
   if (o.value != null && o.value !== "") input.value = String(o.value);
   const hint = el("p", { class: "muted small", style: "margin:4px 2px 0" }, "");
+  const btns = [];
+  let over = false;
   const upd = () => {
     const v = Number(input.value);
+    over = !!o.limit && input.value !== "" && !isNaN(v) && Math.round(v * 1000) > UZS_MAX;   // ko'paytirilgan (so'm) summa bo'yicha
+    input.style.borderColor = over ? "#e5484d" : "";
+    hint.style.color = over ? "#e5484d" : "";
+    btns.forEach((b) => { b.disabled = over; });
+    if (over) { hint.textContent = UZS_MAX_MSG; return; }
     if (input.value === "" || isNaN(v)) { hint.textContent = "Ming so'mda yozing: 48 534 = 48 534 000 so'm"; return; }
     const full = Math.round(v * 1000), r = FX_RATE;
     hint.textContent = r && S.me && S.me.role === "admin" ? `${uzs(full)} ≈ ${money(full / r)}  (kurs: 1$ = ${uzs(r)})` : uzs(full);
   };
   input.addEventListener("input", upd);
+  input.addEventListener("blur", upd);
   upd();
   if (S.me && S.me.role === "admin") fxRate().then(upd);
-  return { input, hint, node: el("div", {}, input, hint), value: () => (input.value === "" ? NaN : Number(input.value)) };
+  return { input, hint, node: el("div", {}, input, hint), value: () => (input.value === "" ? NaN : Number(input.value)),
+    over: () => (upd(), over), guard: (btn) => { btns.push(btn); btn.disabled = over; } };
 }
 
 /* Eski to'lovlar: «48 534» $ deb yozilgan, aslida ming so'm. Admin belgilaydi, 12 000 kurs bilan o'tkaziladi. */
@@ -1653,11 +1664,13 @@ function wDoneSheet(o) {
 function payEditSheet(p) {
   sheet((close) => {
     const soum = true;     // so'mda olingan to'lov: «ming so'm»da tuzatiladi
-    const amountU = uzsInput({ value: p.uzs / 1000 });
+    const amountU = uzsInput({ value: p.uzs / 1000, limit: true });
     const amount = amountU.input;
     const note = el("textarea", { maxlength: "300", placeholder: "Nima uchun o'zgartiryapsiz" });
     const save = el("button", { class: "btn", type: "button" }, "Tasdiqlashga yuborish");
+    amountU.guard(save);
     save.addEventListener("click", async () => {
+      if (amountU.over()) { toast(UZS_MAX_MSG, true); return; }
       if (amount.value === "" || Number(amount.value) < 0) { toast("Summani kiriting.", true); return; }
       if (!note.value.trim()) { toast("Sababini yozing.", true); note.focus(); return; }
       const r = await act(save, () => api("POST", `/api/w/pay/${encodeURIComponent(p.pay_id)}/edit`,
@@ -1708,7 +1721,7 @@ function handoverSheet(o, mode) {
     let correct = extra ? true : defectMode ? false : null;
     let card = false;
     const photos = [];  // {blob, url}
-    const amountU = uzsInput();
+    const amountU = uzsInput({ limit: true });
     const amount = amountU.input;
     if (defectMode && expected != null) amount.max = String(expected / 1000);
     const note = el("textarea", { maxlength: "500", placeholder: defectMode ? "Masalan: fasad tirnalgan, fabrikaga qaytarish kerak" : "Qo'shimcha izoh" });
@@ -1752,7 +1765,9 @@ function handoverSheet(o, mode) {
       amount.focus();
     };
     const save = el("button", { class: "btn", type: "button" }, "Saqlash");
+    amountU.guard(save);
     save.addEventListener("click", async () => {
+      if (amountU.over()) { toast(UZS_MAX_MSG, true); return; }
       if (correct === null) { toast("«Ha» yoki «Yo'q» ni tanlang.", true); return; }
       const v = amount.value === "" ? NaN : Number(amount.value);
       if (isNaN(v) || v < 0) { toast("Olingan summani kiriting (olinmagan bo'lsa 0).", true); amount.focus(); return; }

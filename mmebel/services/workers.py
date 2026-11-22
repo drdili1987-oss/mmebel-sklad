@@ -44,7 +44,10 @@ from .errors import Conflict, NotFound, ServiceError, run_tx
 from .finance import LEGACY_RATE, MAX_RATE, MIN_RATE, order_client, to_usd
 
 MAX_PHOTOS = 5
-MAX_CASH = 10_000_000
+MAX_UZS = 100_000_000             # bitta olingan summaning chegarasi (so'm): undan ko'p — xato yozilgan nol
+MAX_MING = MAX_UZS // 1000
+AMOUNT_TOO_BIG = (f"Kiritilgan summa {MAX_UZS:,} so'mdan oshib ketdi. Bu noreal narx! "
+                  "Iltimos, kiritilgan raqamlarni tekshirib qaytadan yozing.").replace(",", " ")
 METHODS = {"naqd": "Naqd", "karta": "Karta"}
 TO_ROLES = {ROLE_ADMIN: "adminga", ROLE_OMBORCHI: "omborchiga"}
 UPLOAD_TTL = 24 * 3600
@@ -530,7 +533,9 @@ class WorkerService:
         if (p.get("edit_req") or {}).get("status") == "pending":
             raise Conflict("Oldingi o'zgartirish hali tasdiqlanmagan.")
         new = parse_number(amount)
-        if new is None or new < 0 or new > MAX_CASH:
+        if new is not None and new > MAX_MING:
+            raise ServiceError(AMOUNT_TOO_BIG)
+        if new is None or new < 0:
             raise ServiceError("Olingan summani kiriting (0 yoki undan katta).")
         uzs_mode = p.get("uzs") is not None      # so'mda olingan to'lov: summa «ming so'm», kurs — o'sha to'lovniki
         new_uzs = old_uzs = rate = None
@@ -635,7 +640,9 @@ class WorkerService:
         if method not in METHODS:
             raise ServiceError("To'lov turi: naqd yoki karta.")
         ming = parse_number(amount)
-        if ming is None or ming < 0 or ming > MAX_CASH:
+        if ming is not None and ming > MAX_MING:
+            raise ServiceError(AMOUNT_TOO_BIG)
+        if ming is None or ming < 0:
             raise ServiceError("Olingan summani kiriting (0 yoki undan katta, ming so'mda).")
         if extra and ming <= 0:
             raise ServiceError("Summa 0 dan katta bo'lishi kerak.")
