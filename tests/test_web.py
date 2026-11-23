@@ -616,3 +616,13 @@ async def test_telegram_code_bruteforce_and_resend(client):
     assert last.status in (404, 409)
     # urinishlar tugagach to'g'ri kod ham ishlamaydi
     assert (await client.post("/api/auth/code/verify", headers=hd, json={**b, "entered": second})).status in (404, 409)
+
+
+async def test_delete_payment_admin_only(client):
+    svc = client.server.app["services"]
+    await svc.finance.partial_payment(ADMIN, "Umid", 50)
+    hid = (await svc.finance.history("Umid"))[0]["id"]
+    for who in (OMBOR,):
+        assert (await client.delete(f"/api/accounts/Umid/payments/{hid}", headers=hdr(who))).status == 403
+    assert (await client.delete(f"/api/accounts/Umid/payments/{hid}", headers=hdr(ADMIN))).status == 200
+    assert await svc.finance.history("Umid") == []

@@ -634,6 +634,13 @@ async def account(request):
                               "transactions": (await S(request).finance.client_transactions(client))[:200]})
 
 
+@routes.delete("/api/accounts/{client}/payments/{hid}")
+@requires(ROLE_ADMIN)
+async def account_payment_delete(request):
+    res = await S(request).finance.delete_payment(actor(request), request.match_info["client"], request.match_info["hid"])
+    return web.json_response(res)
+
+
 @routes.post("/api/accounts/{client}/settle")
 @requires(ROLE_ADMIN)
 async def account_settle(request):

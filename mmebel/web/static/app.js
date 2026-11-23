@@ -1102,7 +1102,13 @@ async function accountSheet(client) {
     else box.appendChild(el("div", { class: "list" }, a.history.slice(0, 60).map((h) => el("div", { class: "row" },
       el("div", { class: "grow" }, h.accounting_type === "toliq" ? `✅ ${plabel(h) || ""} × ${h.amount || ""}` : `💰 Qisman to'lov${plabel(h) ? " · " + plabel(h) : ""}`,
         el("div", { class: "sub" }, `${fdate(h.accounting_date)}${h.note ? " · " + h.note : ""}${h.settled ? " · yopilgan" : ""}`)),
-      el("div", { class: "end" }, money(h.accounting_type === "toliq" ? h.total_price : h.partial_payment))))));
+      el("div", { class: "end" }, money(h.accounting_type === "toliq" ? h.total_price : h.partial_payment)),
+      h.accounting_type === "qisman" && !h.settled ? el("div", { class: "actions", style: "width:100%;margin-top:6px" },
+        el("button", { class: "btn danger", type: "button", on: { click: async (e) => {
+          if (!(await confirmDlg(`${fdate(h.accounting_date)} dagi ${money(h.usd)} qisman to'lov o'chirilsinmi? Diller qarzi shuncha oshadi.`))) return;
+          const r = await act(e.target, () => api("DELETE", `/api/accounts/${encodeURIComponent(client)}/payments/${encodeURIComponent(h.id)}`), "O'chirildi");
+          if (r) reopen();
+        } } }, "🗑 O'chirish")) : null))));
     return box;
   });
 }

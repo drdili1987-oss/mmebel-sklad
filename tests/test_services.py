@@ -12,7 +12,7 @@ from mmebel.constants import (
     ST_READY,
     ST_SETTLED,
 )
-from mmebel.services import Conflict, Services, ServiceError
+from mmebel.services import Conflict, NotFound, Services, ServiceError
 from mmebel.store import MemoryStore
 from mmebel.utils import now
 
@@ -431,3 +431,32 @@ async def test_settle_preview_is_honest_about_overpayment(svc):
     assert pv["net_total"] == 200 and pv["paid_total"] == 250 and pv["to_receive"] == -50
     assert pv["overpaid"] == [a] and pv["paid_uzs"] == 250_000
     assert pv["rows"][0]["paid_usd"] == 250 and pv["rows"][0]["paid_uzs"] == 250_000
+
+
+@pytest.mark.asyncio
+async def test_delete_partial_payment(svc):
+    o = await svc.orders.create(ADMIN, client_name="Umid", product="BF07", amount=2, due_date=due())
+    oid = o["order_id"]
+    await svc.orders.set_ready(ADMIN, oid)
+    await svc.orders.deliver(ADMIN, oid, driver="Dilmurod", price="3.5$")      # qarz 680
+    await svc.finance.partial_payment(ADMIN, "Umid", 100)                       # umumiy
+    await svc.finance.partial_payment(ADMIN, "Umid", 500)                       # adashgan
+    hist = await svc.finance.history("Umid")
+    wrong = next(h for h in hist if h["usd"] == 500)
+    assert (await svc.finance.account("Umid")).debt == 80
+    res = await svc.finance.delete_payment(ADMIN, "Umid", wrong["id"])
+    assert res["debt"] == 580 and res["usd"] == 500
+    assert all(h["usd"] != 500 for h in await svc.finance.history("Umid"))
+    archived = await svc.store.get("deleted_payments/Umid") or {}
+    assert len(archived) == 1 and next(iter(archived.values()))["orig_id"] == wrong["id"]
+    with pytest.raises(NotFound):                                               # ikkinchi marta
+        await svc.finance.delete_payment(ADMIN, "Umid", wrong["id"])
+    # hisob-kitobda ishlatilgan to'lovni o'chirib bo'lmaydi
+    await svc.finance.settle_order(ADMIN, "Umid", oid)
+    used = [h for h in await svc.finance.history("Umid") if h.get("settled")]
+    assert used
+    with pytest.raises(Conflict):
+        await svc.finance.delete_payment(ADMIN, "Umid", used[0]["id"])
+    toliq = next(h for h in await svc.finance.history("Umid") if h["accounting_type"] == "toliq")
+    with pytest.raises(NotFound):                                               # faqat qisman to'lov
+        await svc.finance.delete_payment(ADMIN, "Umid", toliq["id"])

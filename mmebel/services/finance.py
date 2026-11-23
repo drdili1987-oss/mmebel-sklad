@@ -215,6 +215,25 @@ class FinanceService:
         rows.sort(key=lambda r: r.get("accounting_date", ""), reverse=True)
         return rows
 
+    async def delete_payment(self, actor_id, client: str, hid: str) -> dict:
+        """Admin: adashib kiritilgan qisman to'lovni tarixdan o'chiradi. Nusxasi `deleted_payments` da saqlanadi
+        (kim, qachon o'chirgani bilan). Hisob-kitobda ishlatilgan (yopilgan) to'lovni o'chirib bo'lmaydi."""
+        if not is_valid_key(client) or not is_valid_key(hid):
+            raise NotFound("To'lov topilmadi.")
+        rec = await self.store.get(f"accounting_history/{client}/{hid}")
+        if not isinstance(rec, dict) or rec.get("accounting_type") != "qisman":
+            raise NotFound("Qisman to'lov topilmadi.")
+        if rec.get("settled"):
+            raise Conflict("Bu to'lov hisob-kitobda ishlatilgan (buyurtma yopilgan), o'chirib bo'lmaydi.")
+        oid = rec.get("order_id")
+        if oid and (await self.store.get(f"orders/{oid}/status")) == ST_SETTLED:
+            raise Conflict("To'lov bog'langan buyurtma allaqachon yopilgan, o'chirib bo'lmaydi.")
+        await self.store.push(f"deleted_payments/{client}", {**rec, "orig_id": hid, "deleted_by": str(actor_id),
+                                                             "deleted_at": now_str()})
+        await self.store.delete(f"accounting_history/{client}/{hid}")
+        debt = await self.recalc(client)
+        return {"deleted": hid, "usd": entry_usd(rec), "debt": debt}
+
     # ---------- dollar kursi (faqat admin kiritadi; yangisi kiritilguncha shu kurs amal qiladi) ----------
     async def current_rate(self) -> float:
         cur = await self.store.get("fx/current")
