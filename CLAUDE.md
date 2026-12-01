@@ -80,6 +80,10 @@ UI'da yashirish yetarli emas. Narx omborchiga sizib chiqmasligini test bilan tek
   o'zgarish tarixi (kim, qachon, nimadan nimaga) saqlanadi; rad etilsa sabab yig'uvchiga boradi.
 - **«Qoldiq to'g'ri olindi» (Ha):** summa kutilgan qoldiqqa teng va qulflangan (o'zgartirib bo'lmaydi).
   Boshqa summa — faqat «Yo'q» (izoh majburiy). «Qo'shimcha pul olindi» funksiyasi olib tashlangan (TZ v4 14.1).
+- **Topshirish 3 varianti (TZ v4 15):** ✅ To'g'ri olindi (naqd, qulflangan) / ✏️ Qoldiq summada o'zgarish bo'ldi
+  (naqd, izoh majburiy) / 💳 Kartaga olindi (karta + naqd alohida, skrinshot majburiy; jami ≠ qoldiq bo'lsa izoh).
+- **«Qoldiq summadagi o'zgarishlar» (TZ v4 16, A varianti):** pul darhol yoziladi; admin/omborchi «Tasdiqlash»
+  (tekshirildi) yoki sabab bilan «Rad etish» — yig'uvchi «Tahrirlash» orqali to'g'rilaydi.
 - **O'zgarishli mebel** belgisini admin qo'yadi; u omborchi/xodimda «O'zgarishli» bo'limiga tushadi.
 - **Admin/omborchi buyurtma bo'limlari:** Faol, O'zgarishli, Muddati o'tgan, Tayyor, Yig'uvchida,
   Qaytgan mebellar, Tugallanmagan, Yetkazilgan, Bekor qilingan.
