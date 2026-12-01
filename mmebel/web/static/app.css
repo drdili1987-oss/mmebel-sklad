@@ -275,3 +275,5 @@ button.unread-banner { width: 100%; text-align: left; cursor: pointer; color: va
 .row-link { all: unset; display: block; flex: 1 1 0; min-width: 0; cursor: pointer; }
 .row-link:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; border-radius: var(--radius-s); }
 input.locked { background: var(--accent-soft); color: var(--muted, inherit); cursor: not-allowed; }
+.option-stack .chips { flex-direction: column; align-items: stretch; }
+.option-stack .chips button { width: 100%; text-align: left; padding: 12px 14px; }

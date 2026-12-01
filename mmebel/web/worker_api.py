@@ -50,6 +50,8 @@ def w_order(oid: str, o: dict) -> dict:
         "handover": {"at": hv.get("at", ""), "correct": hv.get("correct")} if hv else None,
         "ret": ({**{k: ret.get(k) for k in ("status", "note", "at", "worker_name")},
                  "expense_uzs": int(round(float(ret.get("expense") or 0) * 1000))} if ret else None),
+        "review": ({k: (o.get("review") or {}).get(k) for k in ("status", "reason", "expected_uzs", "received_uzs")}
+                   if o.get("review") else None),
         "defect": {"open": bool(defect.get("open")), "note": defect.get("note", ""), "at": defect.get("at", ""),
                    "worker_name": defect.get("worker_name", ""),
                    "history": defect.get("history") or []} if defect else None,
@@ -153,9 +155,10 @@ async def w_handover(request):
     d = await body(request)
     res = await S(request).workers.handover(
         actor(request), request.match_info["oid"], correct=d.get("correct"), amount=d.get("amount"),
-        method=str(d.get("method", "")), note=str(d.get("note", "")), photos=d.get("photos"))
+        method=str(d.get("method", "")), note=str(d.get("note", "")), photos=d.get("photos"),
+        card_amount=d.get("card_amount"), cash_amount=d.get("cash_amount"))
     await E(request).order_handover(res)
-    return web.json_response({"ok": True, "pay_id": res["pay_id"]})
+    return web.json_response({"ok": True, "pay_id": res["pay_id"], "correct": res["correct"]})
 
 
 @routes.post("/api/w/orders/{oid}/defect")
@@ -323,6 +326,18 @@ async def return_resolve(request):
     res = await S(request).workers.resolve_return(actor(request), u.full_name or str(u.id), request.match_info["oid"],
                                                   d.get("approve") is True)
     await E(request).return_resolved(res)
+    return web.json_response({"ok": True, "status": res["status"]})
+
+
+@routes.post("/api/orders/{oid}/review/resolve")
+@requires(ROLE_ADMIN, ROLE_OMBORCHI)
+async def review_resolve(request):
+    """«Qoldiq summadagi o'zgarishlar»: tekshirildi (tasdiqlash) yoki sabab bilan rad etish."""
+    d = await body(request)
+    u = request["user"]
+    res = await S(request).workers.resolve_review(actor(request), u.full_name or str(u.id), request.match_info["oid"],
+                                                  d.get("approve") is True, reason=str(d.get("reason", "")))
+    await E(request).review_resolved(res)
     return web.json_response({"ok": True, "status": res["status"]})
 
 

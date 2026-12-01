@@ -123,22 +123,37 @@ class Events:
                               f"yig'ish uchun <b>{h(o.get('worker_name'))}</b> ga yuborildi", exclude=actor_id)
 
     async def order_handover(self, res: dict) -> None:
+        """Topshirish xabari — faqat so'mda (omborchi dollarni ko'rmaydi)."""
         o, w = res["order"], res["worker"]
         oid = res["order_id"]
         serial = f"№{h(o['serial'])} · " if o.get("serial") else ""
-        method = "💳 karta" if res["method"] == "karta" else "💵 naqd"
-        ok = "✅ Qoldiq to'g'ri olindi" if res["correct"] else "⚠️ Qoldiq to'liq olinmadi"
-        expected = f" (kutilgan {fmt_money(res['expected'])})" if res.get("expected") else ""
-        title = "📦 <b>Mebel mijozga topshirildi</b>" if res["kind"] == "handover" else "💵 <b>Mijozdan qo'shimcha to'lov</b>"
+        if res.get("method") == "aralash":
+            how = f"💳 karta {fmt_uzs(res['card_uzs'])} + 💵 naqd {fmt_uzs(res['cash_uzs'])}"
+        else:
+            how = "💳 karta" if res["method"] == "karta" else "💵 naqd"
+        ok = "✅ Qoldiq to'g'ri olindi" if res["correct"] else "⚠️ Qoldiq summada o'zgarish bor — tekshiring"
+        expected = f"\nKutilgan qoldiq: {fmt_uzs(res['expected_uzs'])}" if res.get("expected_uzs") else ""
+        title = "📦 <b>Mebel mijozga topshirildi</b>" if res["kind"] == "handover" else "✅ <b>Tugallanmagan mebel tugatildi</b>"
         text = (f"{title}\n{serial}📦 {h(product_label(o))} — {h(o.get('amount'))} ta\n🧑 {h(order_client(o))}\n"
-                f"🧰 {h(w.get('name'))}\n{ok}: <b>{fmt_money(res['amount'])}</b> {method}{expected}"
-                + (f"\n📝 {h(res['note'])}" if res.get("note") else "")
-                + (f"\n💳 Diller qarzi: {fmt_money(o['debt'])}" if "debt" in o else ""))
+                f"🧰 {h(w.get('name'))}\n{ok}: <b>{fmt_uzs(res['uzs'])}</b> ({how}){expected}"
+                + (f"\n📝 {h(res['note'])}" if res.get("note") else ""))
         await self.n.to_roles([ROLE_ADMIN, ROLE_OMBORCHI], text, sound=None if res["correct"] else "cancel",
                               mark=(oid, "deliver"))
         if res.get("photos"):
             await self._send_photos(await self.n.users.ids_with_roles([ROLE_ADMIN]), res["photos"],
-                                    f"📎 {serial}{product_label(o)} — {w.get('name')} ({res['method']})")
+                                    f"📎 {serial}{product_label(o)} — {w.get('name')} (karta)")
+
+    async def review_resolved(self, rv: dict) -> None:
+        uid = rv.get("worker_uid")
+        if not uid:
+            return
+        lbl = self._olabel(rv["order"])
+        if rv["status"] == "approved":
+            msg = f"✅ Qoldiq summadagi o'zgarish tekshirildi: {lbl}"
+        else:
+            msg = (f"❌ Qoldiq summadagi o'zgarish rad etildi: {lbl}\nSabab: {h(rv.get('reason', ''))}\n"
+                   "Summani «Topshirilganlar» → «✏️ Tahrirlash» orqali to'g'rilang.")
+        await self.n.send(int(uid), msg)
 
     async def _send_photos(self, ids, file_ids: list[str], caption: str) -> None:
         from aiogram.types import InputMediaPhoto

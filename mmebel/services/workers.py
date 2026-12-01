@@ -335,8 +335,13 @@ class WorkerService:
 
     # ---------- topshirish va to'lov ----------
     async def handover(self, uid, order_id: str, *, correct: bool, amount, method: str, note: str = "",
-                       photos=None) -> dict:
-        """Yig'uvchi: «Mebel mijozga topshirildi» + ostatka. Buyurtma «Biz yetkazib berdik» bo'ladi."""
+                       photos=None, card_amount=None, cash_amount=None) -> dict:
+        """Yig'uvchi: «Mebel mijozga topshirildi» + ostatka. Buyurtma «Biz yetkazib berdik» bo'ladi.
+
+        method: «naqd» (Ha/Yo'q), «karta» yoki «aralash» — TZ v4 15.2B: kartaga + naqd alohida summalar.
+        Qoldiqda o'zgarish bo'lsa (Yo'q yoki aralash jami ≠ kutilgan) — pul darhol yoziladi va buyurtma
+        «Qoldiq summadagi o'zgarishlar» ga tekshirish uchun tushadi (TZ v4 16, A varianti).
+        """
         wid, w = await self.require_self(uid)
         order = await self.orders.get(order_id)
         if str(order.get("worker_id", "")) != wid:
@@ -344,17 +349,75 @@ class WorkerService:
         self._guard_ret(order)
         if (order.get("defect") or {}).get("open"):
             return await self._complete_defect(uid, wid, w, order_id, order, correct=correct, amount=amount,
-                                               method=method, note=note, photos=photos)
+                                               method=method, note=note, photos=photos,
+                                               card_amount=card_amount, cash_amount=cash_amount)
         if order.get("status") not in ACTIVE_STATUSES:
             raise Conflict("Bu buyurtma allaqachon topshirilgan yoki bekor qilingan.")
-        pay = await self._validate_payment(uid, order, correct=correct, amount=amount, method=method, note=note,
-                                           photos=photos, expected_uzs=await self.remaining_uzs(order_id, order))
+        expected = await self.remaining_uzs(order_id, order)
+        pays, ok = await self._prepare_payments(uid, order, correct=correct, amount=amount, method=method, note=note,
+                                                photos=photos, card_amount=card_amount, cash_amount=cash_amount,
+                                                expected_uzs=expected)
         delivered = await self.orders.deliver(uid, order_id, driver=w["name"], price=order.get("delivery_fee") or 0)
-        rec = await self._record_payment(uid, wid, w, order_id, delivered, pay, kind="handover")
-        await self.store.update(f"orders/{order_id}", {"handover": {
-            "at": rec["ts"], "correct": pay["correct"], "pay_id": rec["pay_id"]}, f"wids/{wid}": True})
+        recs = [await self._record_payment(uid, wid, w, order_id, delivered, p, kind="handover") for p in pays]
+        await self.store.update(f"orders/{order_id}", {
+            "handover": {"at": recs[0]["ts"], "correct": ok, "pay_id": recs[0]["pay_id"],
+                         "pay_ids": [r["pay_id"] for r in recs], "mixed": method == "aralash"},
+            "review": self._review_rec(ok, uid, w, expected, pays, note, method),
+            f"wids/{wid}": True})
         debt = await self.finance.recalc(order_client(order)) if order_client(order) else 0.0
-        return {**rec, "order": dict(delivered, debt=debt), "worker": w}
+        return self._handover_result(recs, pays, ok, expected, method, dict(delivered, debt=debt), w)
+
+    async def _prepare_payments(self, uid, order: dict, *, correct, amount, method, note, photos, card_amount,
+                                cash_amount, expected_uzs) -> tuple[list[dict], bool]:
+        """Bitta (naqd/karta) yoki ikkita (aralash: karta + naqd) to'lov. Qaytaradi: (to'lovlar, qoldiq to'g'rimi)."""
+        if method != "aralash":
+            pay = await self._validate_payment(uid, order, correct=correct, amount=amount, method=method, note=note,
+                                               photos=photos, expected_uzs=expected_uzs)
+            return [pay], pay["correct"]
+        card_m, cash_m = parse_number(card_amount), parse_number(cash_amount if cash_amount not in (None, "") else 0)
+        if card_m is None or card_m <= 0:
+            raise ServiceError("Kartaga tushgan summani kiriting (ming so'mda).")
+        if cash_m is None or cash_m < 0:
+            raise ServiceError("Naqd olingan summani kiriting (olinmagan bo'lsa 0).")
+        if card_m + cash_m > MAX_MING:
+            raise ServiceError(AMOUNT_TOO_BIG)
+        total_uzs = int(round(card_m * 1000)) + int(round(cash_m * 1000))
+        ok = not expected_uzs or total_uzs == int(expected_uzs)
+        note = clean_text(note, 500)
+        if not ok and not note:
+            raise ServiceError(f"Jami {fmt_uzs(total_uzs)}, kutilgan qoldiq {fmt_uzs(expected_uzs)} — farq sababini izohga yozing.")
+        # Har bir qism alohida tekshiriladi (kutilgan summa bilan solishtirmasdan — jami yuqorida tekshirildi)
+        card = await self._validate_payment(uid, order, correct=True, amount=card_m, method="karta", note=note,
+                                            photos=photos, expected_uzs=0)
+        pays = [card]
+        if cash_m > 0:
+            pays.append(await self._validate_payment(uid, order, correct=True, amount=cash_m, method="naqd",
+                                                     note=note, photos=None, expected_uzs=0))
+        for p in pays:
+            p.update(correct=ok, expected_uzs=int(expected_uzs or 0), mixed=True)
+        return pays, ok
+
+    @staticmethod
+    def _review_rec(ok: bool, uid, w: dict, expected, pays: list[dict], note: str, method: str):
+        """Qoldiqda o'zgarish bo'lsa — admin/omborchi tekshiruvi uchun yozuv (pul allaqachon yozilgan)."""
+        if ok:
+            return None
+        return {"status": "pending", "expected_uzs": int(expected or 0),
+                "received_uzs": sum(int(p["uzs"]) for p in pays),
+                "card_uzs": sum(int(p["uzs"]) for p in pays if p["method"] == "karta"),
+                "cash_uzs": sum(int(p["uzs"]) for p in pays if p["method"] == "naqd"),
+                "method": method, "note": clean_text(note, 500), "worker_name": w["name"], "worker_uid": str(uid),
+                "at": now_str()}
+
+    @staticmethod
+    def _handover_result(recs, pays, ok, expected, method, order, w) -> dict:
+        first = recs[0]
+        return {**first, "order": order, "worker": w, "correct": ok, "method": method,
+                "uzs": sum(int(p["uzs"]) for p in pays), "amount": money(sum(p["amount"] for p in pays)),
+                "card_uzs": sum(int(p["uzs"]) for p in pays if p["method"] == "karta"),
+                "cash_uzs": sum(int(p["uzs"]) for p in pays if p["method"] == "naqd"),
+                "expected_uzs": int(expected or 0), "photos": [f for p in pays for f in (p.get("photos") or [])],
+                "pay_ids": [r["pay_id"] for r in recs]}
 
     @staticmethod
     def _guard_ret(order: dict) -> None:
@@ -435,19 +498,46 @@ class WorkerService:
         left_after = await self.remaining_uzs(order_id, order)
         return {**rec, "order": dict(order, debt=debt), "worker": w, "left": left_after}
 
-    async def _complete_defect(self, uid, wid, w, order_id, order, *, correct, amount, method, note, photos) -> dict:
+    async def _complete_defect(self, uid, wid, w, order_id, order, *, correct, amount, method, note, photos,
+                               card_amount=None, cash_amount=None) -> dict:
         left = await self.remaining_uzs(order_id, order)
-        pay = await self._validate_payment(uid, order, correct=correct, amount=amount, method=method, note=note,
-                                           photos=photos, expected_uzs=left)
-        rec = await self._record_payment(uid, wid, w, order_id, order, {**pay, "kind_note": "completion"},
-                                         kind="completion")
+        pays, ok = await self._prepare_payments(uid, order, correct=correct, amount=amount, method=method, note=note,
+                                                photos=photos, card_amount=card_amount, cash_amount=cash_amount,
+                                                expected_uzs=left)
+        recs = [await self._record_payment(uid, wid, w, order_id, order, p, kind="completion") for p in pays]
         defect = dict(order.get("defect") or {})
-        defect.update(open=False, closed_at=rec["ts"], closed_by=w["name"])
-        await self.store.update(f"orders/{order_id}", {"defect": defect,
-                                                       "handover": {"at": rec["ts"], "correct": pay["correct"],
-                                                                    "pay_id": rec["pay_id"]}})
+        defect.update(open=False, closed_at=recs[0]["ts"], closed_by=w["name"])
+        await self.store.update(f"orders/{order_id}", {
+            "defect": defect,
+            "handover": {"at": recs[0]["ts"], "correct": ok, "pay_id": recs[0]["pay_id"],
+                         "pay_ids": [r["pay_id"] for r in recs], "mixed": method == "aralash"},
+            "review": self._review_rec(ok, uid, w, left, pays, note, method)})
         debt = await self.finance.recalc(order_client(order)) if order_client(order) else 0.0
-        return {**rec, "order": dict(order, debt=debt), "worker": w}
+        return self._handover_result(recs, pays, ok, left, method, dict(order, debt=debt), w)
+
+    # ---------- TZ v4 16: «Qoldiq summadagi o'zgarishlar» — tekshiruv ----------
+    async def resolve_review(self, actor_id, actor_name: str, order_id: str, approve: bool, reason: str = "") -> dict:
+        """Pul topshirishda allaqachon yozilgan. Tasdiqlash = «tekshirildi»; rad etish — sabab yig'uvchiga boradi,
+        u summani «✏️ Tahrirlash» orqali to'g'rilaydi."""
+        reason = clean_text(reason, 300)
+        if not approve and not reason:
+            raise ServiceError("Rad etish sababini yozing — yig'uvchiga yuboriladi.")
+
+        def tx(cur):
+            if not isinstance(cur, dict):
+                raise NotFound("Buyurtma topilmadi.")
+            rv = dict(cur.get("review") or {})
+            if rv.get("status") != "pending":
+                raise Conflict("Bu o'zgarish allaqachon ko'rib chiqilgan.")
+            rv.update(status="approved" if approve else "rejected", resolved_by=str(actor_id),
+                      resolved_name=actor_name, resolved_at=now_str())
+            if reason:
+                rv["reason"] = reason
+            return dict(cur, review=rv)
+
+        res = await run_tx(self.store, f"orders/{order_id}", tx)
+        await self._audit(actor_id, "review_resolve", {"order_id": order_id, "approve": approve})
+        return {**res["review"], "order_id": order_id, "order": res}
 
     # ---------- 3.1 skladga qaytarish ----------
     async def request_return(self, uid, order_id: str, *, expense_yes, expense=None, note: str = "") -> dict:
@@ -614,8 +704,11 @@ class WorkerService:
 
     async def approvals(self) -> dict:
         """Admin/omborchi tasdiqlashi kerak bo'lganlar: skladga qaytish va to'lov tahrirlari."""
-        returns, defects, returned = [], [], []
+        returns, defects, returned, reviews = [], [], [], []
         for oid, o in (await self.orders.all()).items():
+            if (o.get("review") or {}).get("status") == "pending":
+                reviews.append({"order_id": oid, "serial": o.get("serial", ""), "product_id": o.get("product_id", ""),
+                                "variant": o.get("variant", ""), "client": order_client(o), **o["review"]})
             if (o.get("ret") or {}).get("status") == "pending":
                 returns.append({"order_id": oid, "serial": o.get("serial", ""), "product_id": o.get("product_id", ""),
                                 "variant": o.get("variant", ""), "client": order_client(o), **o["ret"]})
@@ -632,7 +725,8 @@ class WorkerService:
                   else int(round(float(v["edit_req"].get("new_amount") or 0) * 1000))}
                  for k, v in iter_records(await self.store.get("wpay") or {})
                  if (v.get("edit_req") or {}).get("status") == "pending"]
-        return {"returns": returns, "edits": edits, "defect_count": len(defects), "returned_count": len(returned)}
+        return {"returns": returns, "edits": edits, "reviews": reviews, "defect_count": len(defects),
+                "returned_count": len(returned)}
 
     async def _validate_payment(self, uid, order: dict, *, correct, amount, method, note, photos,
                                 extra: bool = False, expected_uzs=...) -> dict:

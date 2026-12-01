@@ -803,3 +803,85 @@ async def test_sales_stats_include_dealers(client):  # noqa: F811
     d = await (await client.get("/api/sales", headers=hdr(ADMIN))).json()
     assert [(x["client"], x["orders"]) for x in d["items"][0]["dealers"]] == [("Comfort", 2), ("Umid", 1)]
     assert (await client.get("/api/sales", headers=hdr(OMBOR))).status == 403
+
+
+async def _photo(c, uid=WORKER_UID):
+    r = await c.post("/api/w/photos", headers={**hdr(uid), "Content-Type": "image/jpeg"}, data=b"\xff\xd8" + b"0" * 500)
+    assert r.status == 201, await r.text()
+    return (await r.json())["key"]
+
+
+async def test_mixed_card_cash_handover_and_review(client):  # noqa: F811
+    """TZ v4 15.2B + 16: karta + naqd; jami qoldiqdan farq qilsa — «Qoldiq summadagi o'zgarishlar» ga."""
+    fake_photo_bot(client)
+    services = client.app["services"]
+    wid = await make_worker(client)
+    o1 = (await (await new_order(client, "201", collect=2000)).json())["id"]      # 2 000 000 so'm
+    o2 = (await (await new_order(client, "202", collect=2000)).json())["id"]
+    for o in (o1, o2):
+        await client.post(f"/api/orders/{o}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    # skrinshotsiz karta — yo'q
+    r = await client.post(f"/api/w/orders/{o1}/handover", headers=hdr(WORKER_UID),
+                          json={"correct": True, "method": "aralash", "card_amount": 1500, "cash_amount": 500})
+    assert r.status == 400 and "skrinshot" in (await r.json())["error"]
+    # aniq: 1 500 000 karta + 500 000 naqd = 2 000 000 — tekshiruvga tushmaydi
+    r = await client.post(f"/api/w/orders/{o1}/handover", headers=hdr(WORKER_UID),
+                          json={"correct": True, "method": "aralash", "card_amount": 1500, "cash_amount": 500,
+                                "photos": [await _photo(client)]})
+    assert r.status == 200, await r.text()
+    assert (await r.json())["correct"] is True
+    me = await (await client.get("/api/w/me", headers=hdr(WORKER_UID))).json()
+    assert me["cash"] == 500000                                        # kassaga faqat naqd qismi
+    pays = await services.workers.payments(order_id=o1)
+    assert sorted((p["method"], p["uzs"]) for p in pays) == [("karta", 1500000), ("naqd", 500000)]
+    # farqli: jami 1 800 000 — izohsiz bo'lmaydi
+    body = {"correct": True, "method": "aralash", "card_amount": 1000, "cash_amount": 800}
+    r = await client.post(f"/api/w/orders/{o2}/handover", headers=hdr(WORKER_UID),
+                          json={**body, "photos": [await _photo(client)]})
+    assert r.status == 400 and "izoh" in (await r.json())["error"]
+    client.sent.clear()
+    r = await client.post(f"/api/w/orders/{o2}/handover", headers=hdr(WORKER_UID),
+                          json={**body, "photos": [await _photo(client)], "note": "Chala ish, 200 ming keyin"})
+    assert r.status == 200 and (await r.json())["correct"] is False
+    # pul darhol yozildi (A varianti)
+    assert (await (await client.get("/api/w/me", headers=hdr(WORKER_UID))).json())["cash"] == 1300000
+    # omborchiga borgan xabarda dollar yo'q
+    omb = [t for uid, t in client.sent if str(uid) == str(OMBOR)]
+    assert omb and all("$" not in t for t in omb) and "1 800 000" in omb[0].replace("\xa0", " ")
+    appr = await (await client.get("/api/approvals", headers=hdr(OMBOR))).json()
+    rv = appr["reviews"]
+    assert [x["order_id"] for x in rv] == [o2] and rv[0]["expected_uzs"] == 2000000 and rv[0]["received_uzs"] == 1800000
+    assert rv[0]["card_uzs"] == 1000000 and rv[0]["cash_uzs"] == 800000
+    # rad etish — sabab majburiy; xodim kira olmaydi
+    assert (await client.post(f"/api/orders/{o2}/review/resolve", headers=hdr(XODIM), json={"approve": True})).status == 403
+    r = await client.post(f"/api/orders/{o2}/review/resolve", headers=hdr(ADMIN), json={"approve": False})
+    assert r.status == 400
+    client.sent.clear()
+    r = await client.post(f"/api/orders/{o2}/review/resolve", headers=hdr(ADMIN),
+                          json={"approve": False, "reason": "Mijoz 2 mln bergan, tekshiring"})
+    assert r.status == 200
+    assert any(str(uid) == str(WORKER_UID) and "2 mln bergan" in t for uid, t in client.sent)
+    assert (await (await client.get("/api/approvals", headers=hdr(ADMIN))).json())["reviews"] == []
+    assert (await client.post(f"/api/orders/{o2}/review/resolve", headers=hdr(ADMIN),
+                              json={"approve": True})).status == 409
+
+
+async def test_changed_amount_goes_to_review_and_approve(client):  # noqa: F811
+    wid = await make_worker(client)
+    oid = (await (await new_order(client, "210", collect=300)).json())["id"]
+    await client.post(f"/api/orders/{oid}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    r = await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
+                          json={"correct": False, "amount": 350, "method": "naqd", "note": "Mijoz ko'proq berdi"})
+    assert r.status == 200
+    rv = (await (await client.get("/api/approvals", headers=hdr(ADMIN))).json())["reviews"]
+    assert rv[0]["received_uzs"] == 350000 and rv[0]["expected_uzs"] == 300000      # ko'p ham bo'lishi mumkin
+    r = await client.post(f"/api/orders/{oid}/review/resolve", headers=hdr(OMBOR), json={"approve": True})
+    assert r.status == 200
+    o = await client.app["services"].orders.get(oid)
+    assert o["review"]["status"] == "approved" and o["review"]["resolved_by"] == str(OMBOR)
+    # «Ha» bilan topshirilganda tekshiruv yozuvi bo'lmaydi
+    oid2 = (await (await new_order(client, "211", collect=300)).json())["id"]
+    await client.post(f"/api/orders/{oid2}/assign", headers=hdr(OMBOR), json={"worker_id": wid})
+    await client.post(f"/api/w/orders/{oid2}/handover", headers=hdr(WORKER_UID),
+                      json={"correct": True, "amount": 300, "method": "naqd"})
+    assert not (await client.app["services"].orders.get(oid2)).get("review")
