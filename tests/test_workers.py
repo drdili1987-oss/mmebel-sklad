@@ -130,6 +130,9 @@ async def test_full_flow_cash_card_and_transfers(client):  # noqa: F811
     r = await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
                           json={"correct": True, "amount": 250, "method": "naqd"})
     assert r.status == 400
+    r = await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),   # TZ 15.1: izoh bilan ham emas
+                          json={"correct": True, "amount": 250, "method": "naqd", "note": "kam berdi"})
+    assert r.status == 400 and "o'zgarmaydi" in (await r.json())["error"]
     r = await client.post(f"/api/w/orders/{oid}/handover", headers=hdr(WORKER_UID),
                           json={"correct": True, "amount": 300, "method": "naqd", "note": ""})
     assert r.status == 200, await r.text()
@@ -169,12 +172,12 @@ async def test_full_flow_cash_card_and_transfers(client):  # noqa: F811
     assert me["cash"] == 300000                             # karta yig'uvchi kassasiga qo'shilmaydi
     assert {o["id"]: o["paid_uzs"] for o in me["done"]} == {oid: 300000, oid2: 150000}
 
-    # qolgan 50$ ni keyin naqd oldi
+    # TZ 14.1: «Qo'shimcha pul olindi» olib tashlangan — endpoint yo'q
     r = await client.post(f"/api/w/orders/{oid2}/payment", headers=hdr(WORKER_UID),
                           json={"amount": 50, "method": "naqd", "note": "qoldig'i"})
-    assert r.status == 200
-    assert (await services.finance.account("Umid")).debt == 180
-    assert (await (await client.get("/api/w/me", headers=hdr(WORKER_UID))).json())["cash"] == 350000
+    assert r.status in (404, 405)
+    assert (await services.finance.account("Umid")).debt == 230
+    assert (await (await client.get("/api/w/me", headers=hdr(WORKER_UID))).json())["cash"] == 300000
 
     # rasm: yig'uvchi o'zinikini, admin hammasini ko'radi; xodim ko'rmaydi
     pays = (await (await client.get(f"/api/orders/{oid2}/wpay", headers=hdr(ADMIN))).json())["items"]
@@ -207,15 +210,15 @@ async def test_full_flow_cash_card_and_transfers(client):  # noqa: F811
     r = await client.post(f"/api/cash/transfers/{tid}/resolve", headers=hdr(OMBOR), json={"approve": True})
     assert r.status == 200, await r.text()
     res = await r.json()
-    assert "Javohir omborchiga 350 000 so'm topshirdi" in res["text"]
+    assert "Javohir omborchiga 300 000 so'm topshirdi" in res["text"]
     assert (await (await client.get("/api/w/me", headers=hdr(WORKER_UID))).json())["cash"] == 0
     r = await client.post(f"/api/cash/transfers/{tid}/resolve", headers=hdr(OMBOR), json={"approve": True})
     assert r.status == 409                               # ikki marta tasdiqlanmaydi
 
     # omborchi kassasidan adminga
     summary = await (await client.get("/api/workers", headers=hdr(OMBOR))).json()
-    assert summary["my_cash"] == 350000
-    r = await client.post("/api/cash/transfer", headers=hdr(OMBOR), json={"amount": 350})
+    assert summary["my_cash"] == 300000
+    r = await client.post("/api/cash/transfer", headers=hdr(OMBOR), json={"amount": 300})
     assert r.status == 201
     tid2 = (await r.json())["transfer_id"]
     assert (await client.post(f"/api/cash/transfers/{tid2}/resolve", headers=hdr(OMBOR),
@@ -223,7 +226,7 @@ async def test_full_flow_cash_card_and_transfers(client):  # noqa: F811
     r = await client.post(f"/api/cash/transfers/{tid2}/resolve", headers=hdr(ADMIN), json={"approve": True})
     assert r.status == 200
     summary = await (await client.get("/api/workers", headers=hdr(ADMIN))).json()
-    assert summary["total_cash"] == 0 and summary["workers"][0]["month_cash"] == 350000
+    assert summary["total_cash"] == 0 and summary["workers"][0]["month_cash"] == 300000
     assert summary["workers"][0]["month_card"] == 150000
 
 

@@ -216,4 +216,6 @@ class Events:
         ok = req.get("status") == "approved"
         await self.n.send(int(req["by"]), (f"✅ Tuzatish tasdiqlandi: {self._olabel(rec)} — "
                                            f"{fmt_money(req['old_amount'])} → {fmt_money(req['new_amount'])}")
-                          if ok else f"❌ Tuzatish rad etildi: {self._olabel(rec)}. Rad etgan: {h(req.get('resolved_name', ''))}.")
+                          if ok else f"❌ Sizning tahrirlashingiz rad etildi: {self._olabel(rec)}."
+                                     + (f"\nSabab: {h(req['reject_reason'])}" if req.get("reject_reason") else "")
+                                     + f"\nRad etgan: {h(req.get('resolved_name', ''))}.")

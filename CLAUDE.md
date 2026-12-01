@@ -56,7 +56,10 @@ UI'da yashirish yetarli emas. Narx omborchiga sizib chiqmasligini test bilan tek
 
 ## 3. Biznes logika (kelishilgan)
 
-- **Valyuta: hamma summa dollarda ($).** TZ'da so'm misol bo'lsa ham — $ (egasi tasdiqlagan).
+- **Valyuta:** diller narxi va diller qarzi — **dollarda ($)**. Mijozdan olinadigan qoldiq, yig'uvchi olgan pul,
+  kassa va xarajatlar — **so'mda**, **«ming so'm»** da kiritiladi (48 534 = 48 534 000 so'm), chegara 100 000 000 so'm.
+  So'm joriy kurs bilan $ ga o'girilib qotadi (diller qarzidan ayirish uchun). Kurs va $ ekvivalentini faqat admin ko'radi;
+  yig'uvchi va omborchi dollarni umuman ko'rmaydi.
 - **Tartib raqam** zakaz ochishda qo'lda kiritiladi (avtomatik emas), bitta diller ichida takrorlanmaydi.
 - **Admin kiritgan narx** (o'zgarishli mebel uchun ham) katalog narxi bilan almashib ketmasligi kerak.
 - **Diller qarzi** = yetkazilgan buyurtmalar narxi − to'lovlar. Buyurtmaga bog'lanmagan (umumiy) to'lov
@@ -74,7 +77,9 @@ UI'da yashirish yetarli emas. Narx omborchiga sizib chiqmasligini test bilan tek
   qarziga kiradi → «Tugallanmagan» → boshqa yig'uvchiga qayta yuboriladi.
   **Qolgan summa = kutilgan qoldiq − barcha olingan to'lovlar.**
 - **Yig'uvchi tahriri:** faqat olingan summani o'zgartiradi → tasdiqlanmaguncha hisob o'zgarmaydi;
-  o'zgarish tarixi (kim, qachon, nimadan nimaga) saqlanadi.
+  o'zgarish tarixi (kim, qachon, nimadan nimaga) saqlanadi; rad etilsa sabab yig'uvchiga boradi.
+- **«Qoldiq to'g'ri olindi» (Ha):** summa kutilgan qoldiqqa teng va qulflangan (o'zgartirib bo'lmaydi).
+  Boshqa summa — faqat «Yo'q» (izoh majburiy). «Qo'shimcha pul olindi» funksiyasi olib tashlangan (TZ v4 14.1).
 - **O'zgarishli mebel** belgisini admin qo'yadi; u omborchi/xodimda «O'zgarishli» bo'limiga tushadi.
 - **Admin/omborchi buyurtma bo'limlari:** Faol, O'zgarishli, Muddati o'tgan, Tayyor, Yig'uvchida,
   Qaytgan mebellar, Tugallanmagan, Yetkazilgan, Bekor qilingan.

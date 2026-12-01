@@ -158,17 +158,6 @@ async def w_handover(request):
     return web.json_response({"ok": True, "pay_id": res["pay_id"]})
 
 
-@routes.post("/api/w/orders/{oid}/payment")
-@requires(ROLE_YIGUVCHI)
-async def w_extra_payment(request):
-    d = await body(request)
-    res = await S(request).workers.extra_payment(
-        actor(request), request.match_info["oid"], amount=d.get("amount"), method=str(d.get("method", "")),
-        note=str(d.get("note", "")), photos=d.get("photos"))
-    await E(request).order_handover(res)
-    return web.json_response({"ok": True, "pay_id": res["pay_id"]})
-
-
 @routes.post("/api/w/orders/{oid}/defect")
 @requires(ROLE_YIGUVCHI)
 async def w_defect(request):
@@ -343,7 +332,7 @@ async def pay_edit_resolve(request):
     d = await body(request)
     u = request["user"]
     res = await S(request).workers.resolve_edit(actor(request), u.full_name or str(u.id), request.match_info["pid"],
-                                                d.get("approve") is True)
+                                                d.get("approve") is True, reason=str(d.get("reason", "")))
     await E(request).edit_resolved(res)
     return web.json_response({"ok": True, "status": res["edit_req"]["status"]})
 

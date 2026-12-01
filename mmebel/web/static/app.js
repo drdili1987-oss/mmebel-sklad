@@ -97,6 +97,21 @@ function confirmDlg(text) {
   });
 }
 
+/* Rad etish sababi: kichik oyna, matn yoki null (bekor qilindi) */
+function reasonDlg(title, placeholder) {
+  return new Promise((resolve) => {
+    let done = false;
+    const close = sheet((closeFn) => {
+      const ta = el("textarea", { maxlength: "300", placeholder: placeholder || "Sababini yozing", "data-autofocus": "" });
+      const ok = el("button", { class: "btn danger", type: "button", on: { click: () => { done = true; closeFn(); resolve(ta.value.trim()); } } }, "Rad etish");
+      const no = el("button", { class: "btn ghost", type: "button", on: { click: () => closeFn() } }, "Bekor qilish");
+      return el("div", {}, el("h2", {}, title), field("Sabab (yig'uvchiga yuboriladi)", ta), el("div", { class: "actions two" }, ok, no));
+    });
+    // Oyna boshqa yo'l bilan yopilsa (fon yoki «orqaga») — null
+    const timer = setInterval(() => { if (!sheetStack.includes(close)) { clearInterval(timer); if (!done) resolve(null); } }, 200);
+  });
+}
+
 class ApiError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
 async function api(method, path, body) {
   const auth = IN_TELEGRAM ? "tma " + tg.initData : (getToken() ? "Bearer " + getToken() : "");
@@ -433,14 +448,17 @@ async function approvalsWidget(view) {
 function approvalsSheet(d) {
   sheet((close) => {
     const done = () => { close(); refresh(); };
-    const resolveBtns = (path, okText, askOk, askNo) => el("div", { class: "actions two", style: "width:100%;margin-top:6px" },
+    // withReason: rad etishda sabab so'raladi va yig'uvchiga yuboriladi (TZ 14.3)
+    const resolveBtns = (path, okText, askOk, askNo, withReason) => el("div", { class: "actions two", style: "width:100%;margin-top:6px" },
       el("button", { class: "btn", type: "button", on: { click: async (e) => {
         if (!(await confirmDlg(askOk))) return;
         if (await act(e.target, () => api("POST", path, { approve: true }), okText)) done();
       } } }, "✅ Tasdiqlash"),
       el("button", { class: "btn danger", type: "button", on: { click: async (e) => {
-        if (!(await confirmDlg(askNo))) return;
-        if (await act(e.target, () => api("POST", path, { approve: false }), "Rad etildi")) done();
+        let reason = "";
+        if (withReason) { reason = await reasonDlg(askNo, "Masalan: mijoz 1 500 000 so'm bergan, qayta tekshiring"); if (reason === null) return; }
+        else if (!(await confirmDlg(askNo))) return;
+        if (await act(e.target, () => api("POST", path, { approve: false, reason }), "Rad etildi")) done();
       } } }, "Rad etish"));
     const lbl = (x) => `${x.serial ? "№" + x.serial + " · " : ""}${plabel(x)} · ${x.client}`;
     const box = el("div", {}, el("h2", {}, "Tasdiqlash kutilmoqda"));
@@ -458,7 +476,7 @@ function approvalsSheet(d) {
         el("div", { class: "grow" }, el("b", {}, lbl(x)), el("div", { class: "sub" }, [`🧰 ${x.worker_name}`, x.method === "karta" ? "💳 karta" : "💵 naqd", x.note].filter(Boolean).join(" · "))),
         el("div", { class: "end" }, `${uzs(x.old_uzs)} → `, el("b", {}, uzs(x.new_uzs))),
         resolveBtns(`/api/wpay/${encodeURIComponent(x.pay_id)}/edit/resolve`, "Tasdiqlandi — hisob yangilandi",
-          `${uzs(x.old_uzs)} → ${uzs(x.new_uzs)} tasdiqlansinmi? Diller qarzi va yig'uvchi kassasi o'zgaradi.`, "Rad etilsinmi?")))));
+          `${uzs(x.old_uzs)} → ${uzs(x.new_uzs)} tasdiqlansinmi? Diller qarzi va yig'uvchi kassasi o'zgaradi.`, "Tahrirni rad etish", true)))));
     }
     if (d.transfers.length) {
       box.appendChild(el("div", { class: "section-title" }, "💰 Pul topshirish"));
@@ -1079,8 +1097,10 @@ async function accountSheet(client) {
     if (!a.unsettled.length) box.appendChild(empty("Hammasi to'langan."));
     else box.appendChild(el("div", { class: "list" }, a.unsettled.map((r) => {
       const left = Math.max(0, r.net - r.paid_partial);
+      // TZ 13.1–13.2: tartib raqam ko'rinadi, qator bosilsa to'liq ma'lumot ochiladi
       const row = el("div", { class: "row", style: "flex-wrap:wrap" },
-        el("div", { class: "grow" }, el("div", {}, el("b", {}, plabel(r)), ` × ${r.amount}`),
+        el("button", { class: "grow row-link", type: "button", on: { click: () => accountOrderSheet(client, r) } },
+          el("div", {}, r.serial ? el("span", { class: "serial" }, `№${r.serial}`) : null, el("b", {}, plabel(r)), ` × ${r.amount}`),
           el("div", { class: "sub" }, `${fdate(r.delivered_at)} · ${money(r.gross)}${r.discount ? " − " + money(r.discount) + " chegirma" : ""}${r.paid_partial ? " − " + money(r.paid_partial) + " to'langan" : ""}`)),
         el("div", { class: "end" }, el("b", {}, money(left))));
       row.appendChild(el("div", { class: "actions two", style: "width:100%;margin-top:6px" },
@@ -1094,7 +1114,9 @@ async function accountSheet(client) {
     if (a.pending.length) {
       box.appendChild(el("div", { class: "section-title" }, `Tayyorlanmoqda (qarzga kirmagan) — ${a.pending.length} ta`));
       box.appendChild(el("div", { class: "list" }, a.pending.map((r) => el("div", { class: "row" },
-        el("div", { class: "grow" }, el("b", {}, plabel(r)), ` × ${r.amount}`, el("div", { class: "sub" }, `${r.status} · ${fdate(r.due_date)}`)),
+        el("button", { class: "grow row-link", type: "button", on: { click: () => accountOrderSheet(client, r) } },
+          r.serial ? el("span", { class: "serial" }, `№${r.serial}`) : null, el("b", {}, plabel(r)), ` × ${r.amount}`,
+          el("div", { class: "sub" }, `${r.status} · ${fdate(r.due_date)}`)),
         el("div", { class: "end" }, money(r.gross))))));
     }
     box.appendChild(el("div", { class: "section-title" }, "Hisob-kitob tarixi"));
@@ -1110,6 +1132,31 @@ async function accountSheet(client) {
           if (r) reopen();
         } } }, "🗑 O'chirish")) : null))));
     return box;
+  });
+}
+
+/* Diller hisobidagi bitta mebel: narx, to'langan, qoldiq, yig'uvchi va mijozdan olingan to'lovlar (TZ 13.2) */
+async function accountOrderSheet(client, r) {
+  sheet(() => {
+    const left = Math.max(0, r.net - r.paid_partial);
+    const pays = el("div");
+    loadOrderPays(r.order_id, pays);
+    return el("div", {},
+      el("div", { class: "code-big" }, `${r.serial ? "№" + r.serial + " · " : ""}${plabel(r)} × ${r.amount}`),
+      el("dl", { class: "kv" },
+        el("dt", {}, "Diller"), el("dd", {}, client),
+        el("dt", {}, "Buyurtma ID"), el("dd", {}, r.order_id),
+        el("dt", {}, "Holati"), el("dd", {}, r.status || "—"),
+        el("dt", {}, "Narxi"), el("dd", {}, money(r.gross)),
+        r.discount ? [el("dt", {}, "Chegirma"), el("dd", {}, money(r.discount))] : null,
+        el("dt", {}, "To'langan"), el("dd", {}, money(r.paid_partial || 0)),
+        el("dt", {}, "Qoldiq (qarz)"), el("dd", {}, el("b", {}, money(left))),
+        r.collect_uzs != null ? [el("dt", {}, "Mijozdan qoldiq"), el("dd", {}, uzs(r.collect_uzs))] : null,
+        r.paid_uzs ? [el("dt", {}, "Mijozdan olingan"), el("dd", {}, uzs(r.paid_uzs))] : null,
+        r.delivered_at ? [el("dt", {}, "Topshirilgan"), el("dd", {}, fdate(r.delivered_at))] : [el("dt", {}, "Muddat"), el("dd", {}, fdate(r.due_date))],
+        r.worker_name || r.driver ? [el("dt", {}, "Yig'uvchi"), el("dd", {}, r.worker_name || r.driver)] : null,
+        r.comment ? [el("dt", {}, "Izoh"), el("dd", {}, r.comment)] : null),
+      pays);
   });
 }
 
@@ -1671,7 +1718,6 @@ function wDoneSheet(o) {
           pend ? null : el("button", { class: "btn ghost", type: "button", style: "width:auto;padding:6px 12px", on: { click: () => { close(); payEditSheet(p); } } }, "✏️ Tahrirlash"));
       })));
     }
-    box.appendChild(el("div", { class: "actions" }, el("button", { class: "btn ghost", type: "button", on: { click: () => { close(); handoverSheet(o, "extra"); } } }, "💵 Mijoz qolgan pulni berdi")));
     return box;
   });
 }
@@ -1729,12 +1775,12 @@ async function uploadPhoto(blob) {
 
 /* mode: "handover" — «Mebel mijozga topshirildi» (Qoldiq to'g'ri olindimi? Ha/Yo'q);
    "complete" — tugallanmagan mebelni tugatish (qolgan summa bilan); "defect" — kamchilik + qisman pul;
-   "extra" — mijoz qolgan pulni keyin berdi */
+   («Qo'shimcha pul olindi» TZ 14.1 bo'yicha olib tashlangan — xato summa «✏️ Tahrirlash» orqali tuzatiladi) */
 function handoverSheet(o, mode) {
-  const extra = mode === "extra", defectMode = mode === "defect";
+  const defectMode = mode === "defect";
   const expected = o.left_uzs != null ? o.left_uzs : o.collect_uzs;   // so'm; tugallanmaganda: kutilgan − oldin olingan
   sheet((close) => {
-    let correct = extra ? true : defectMode ? false : null;
+    let correct = defectMode ? false : null;
     let card = false;
     const photos = [];  // {blob, url}
     const amountU = uzsInput({ limit: true });
@@ -1742,7 +1788,7 @@ function handoverSheet(o, mode) {
     if (defectMode && expected != null) amount.max = String(expected / 1000);
     const note = el("textarea", { maxlength: "500", placeholder: defectMode ? "Masalan: fasad tirnalgan, fabrikaga qaytarish kerak" : "Qo'shimcha izoh" });
     const noteLabel = el("span", {}, defectMode ? "Kamchilik nima? (majburiy)" : "Qo'shimcha izoh");
-    const form = el("div", { class: extra || defectMode ? "" : "hidden" });
+    const form = el("div", { class: defectMode ? "" : "hidden" });
     const thumbs = el("div", { class: "thumbs" });
     // Rasm tanlash: tugma ichiga shaffof input qo'yilgan — foydalanuvchi bevosita inputni bosadi (JS click() ishonchsiz)
     const fileInput = el("input", { type: "file", accept: "image/*", multiple: true, class: "file-overlay", "aria-label": "Skrinshot tanlash" });
@@ -1771,11 +1817,17 @@ function handoverSheet(o, mode) {
       cardBtn.setAttribute("aria-pressed", String(card));
       cardBox.classList.toggle("hidden", !card);
     });
+    const lockHint = el("p", { class: "muted small hidden" }, "🔒 «To'g'ri olindi» — summa kutilgan qoldiqqa teng va o'zgartirilmaydi. Boshqa summa olingan bo'lsa «Yo'q» ni tanlang.");
     const pick = (v) => {
       correct = v;
       form.classList.remove("hidden");
-      if (v && expected != null && amount.value === "") amount.value = expected;
-      if (!v) amount.value = "";
+      // TZ 15.1: «Ha» — qoldiq avtomatik yoziladi va qulflanadi; «Yo'q» — summa ochiq
+      const lock = v && expected != null;
+      amount.value = lock ? String(expected / 1000) : "";
+      amount.readOnly = lock;
+      amount.classList.toggle("locked", lock);
+      lockHint.classList.toggle("hidden", !lock);
+      amount.dispatchEvent(new Event("input"));
       noteLabel.textContent = v ? "Qo'shimcha izoh" : "Nima uchun farq bor? (majburiy)";
       note.placeholder = v ? "Qo'shimcha izoh" : "Masalan: chala ish qolgani uchun mijoz hamma pulni bermadi";
       amount.focus();
@@ -1797,22 +1849,21 @@ function handoverSheet(o, mode) {
         save.textContent = "Saqlanmoqda…";
         const body = { amount: v, method: card ? "karta" : "naqd", note: note.value.trim(), photos: keys };
         const base = `/api/w/orders/${encodeURIComponent(o.id)}`;
-        if (extra) await api("POST", `${base}/payment`, body);
-        else if (defectMode) await api("POST", `${base}/defect`, body);
+        if (defectMode) await api("POST", `${base}/defect`, body);
         else await api("POST", `${base}/handover`, { ...body, correct });
-        toast(extra ? "To'lov saqlandi" : defectMode ? "Saqlandi. Admin/omborchi qayta yuboradi." : "Topshirildi. Rahmat!");
+        toast(defectMode ? "Saqlandi. Admin/omborchi qayta yuboradi." : "Topshirildi. Rahmat!");
         close(); refresh();
       } catch (e) { toast(e.message, true); }
       finally { save.disabled = false; save.textContent = "Saqlash"; }
     });
     const amountLabel = defectMode ? `Mijozdan qisman olingan pul (ming so'm)${expected != null ? " — ko'pi bilan " + uzs(expected) : ""}`
-      : extra ? "Olingan summa (ming so'm)" : "Olingan summa (ming so'm) — olinmagan bo'lsa 0";
-    form.append(field(amountLabel, amountU.node), el("label", { class: "field" }, noteLabel, note), cardBtn, cardBox, el("div", { class: "actions" }, save));
-    const title = extra ? "Qo'shimcha to'lov" : defectMode ? "Mebelda kamchilik aniqlandi" : "Mebel mijozga topshirildi";
+      : "Olingan summa (ming so'm) — olinmagan bo'lsa 0";
+    form.append(field(amountLabel, amountU.node), lockHint, el("label", { class: "field" }, noteLabel, note), cardBtn, cardBox, el("div", { class: "actions" }, save));
+    const title = defectMode ? "Mebelda kamchilik aniqlandi" : "Mebel mijozga topshirildi";
     return el("div", {}, el("h2", {}, title),
       el("p", { class: "muted small" }, `${o.serial ? "№" + o.serial + " · " : ""}${plabel(o)} · ${o.client_name}`),
-      expected != null && !extra ? el("p", {}, mode === "complete" || defectMode ? "Hozirgi qoldiq: " : "Olinadigan qoldiq: ", el("b", {}, uzs(expected))) : null,
-      extra || defectMode ? null : el("div", {}, el("p", { style: "font-weight:600;margin:8px 2px" }, "Mebelning qoldiq summasi to'g'ri olindimi?"),
+      expected != null ? el("p", {}, mode === "complete" || defectMode ? "Hozirgi qoldiq: " : "Olinadigan qoldiq: ", el("b", {}, uzs(expected))) : null,
+      defectMode ? null : el("div", {}, el("p", { style: "font-weight:600;margin:8px 2px" }, "Mebelning qoldiq summasi to'g'ri olindimi?"),
         chips([true, false], null, pick, (x) => (x ? "✅ Ha" : "❌ Yo'q"))),
       form);
   });

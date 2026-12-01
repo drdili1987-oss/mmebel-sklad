@@ -356,17 +356,6 @@ class WorkerService:
         debt = await self.finance.recalc(order_client(order)) if order_client(order) else 0.0
         return {**rec, "order": dict(delivered, debt=debt), "worker": w}
 
-    async def extra_payment(self, uid, order_id: str, *, amount, method: str, note: str = "", photos=None) -> dict:
-        """Mijoz qolgan pulni keyinroq bersa — o'sha buyurtmaga qo'shimcha to'lov."""
-        wid, w = await self.require_self(uid)
-        order = await self.orders.get(order_id)
-        if str(order.get("worker_id", "")) != wid or not order.get("handover"):
-            raise NotFound("Bu buyurtma sizga tegishli emas yoki hali topshirilmagan.")
-        pay = await self._validate_payment(uid, order, correct=True, amount=amount, method=method, note=note,
-                                           photos=photos, extra=True)
-        rec = await self._record_payment(uid, wid, w, order_id, order, pay, kind="extra")
-        return {**rec, "order": order, "worker": w}
-
     @staticmethod
     def _guard_ret(order: dict) -> None:
         if (order.get("ret") or {}).get("status") == "pending":
@@ -558,7 +547,7 @@ class WorkerService:
         await self.store.set(f"wpay/{pay_id}/edit_req", req)
         return {**req, "pay_id": pay_id, "payment": p, "order": order}
 
-    async def resolve_edit(self, actor_id, actor_name: str, pay_id: str, approve: bool) -> dict:
+    async def resolve_edit(self, actor_id, actor_name: str, pay_id: str, approve: bool, reason: str = "") -> dict:
         if not is_valid_key(pay_id):
             raise NotFound("To'lov topilmadi.")
         if approve:   # tuzatish kassani minusga tushirsa (pul allaqachon topshirib yuborilgan) — avval topshirishni tuzatish kerak
@@ -583,6 +572,8 @@ class WorkerService:
             snap.update(cur)
             req.update(status="approved" if approve else "rejected", resolved_by=str(actor_id),
                        resolved_name=actor_name, resolved_at=now_str())
+            if not approve and clean_text(reason, 300):
+                req["reject_reason"] = clean_text(reason, 300)
             out = dict(cur, edit_req=req)
             if approve:
                 out["amount"] = req["new_amount"]
@@ -666,9 +657,10 @@ class WorkerService:
         expected_uzs = int(expected_uzs or 0)
         if not correct and not note:
             raise ServiceError("Nima uchun farq borligini izohga yozing.")
-        if correct and expected_uzs and uzs != expected_uzs and not note:
-            raise ServiceError(f"Kutilgan qoldiq {fmt_uzs(expected_uzs)}, siz {fmt_uzs(uzs)} kiritdingiz. "
-                               "Summani tekshiring yoki «Yo'q» ni tanlab sababini yozing.")
+        if correct and expected_uzs and uzs != expected_uzs:
+            # TZ 15.1: «Qoldiq to'g'ri olindi» — summa qulflangan, faqat kutilgan qoldiq yoziladi
+            raise ServiceError(f"«To'g'ri olindi» tanlanganda summa {fmt_uzs(expected_uzs)} bo'ladi va o'zgarmaydi. "
+                               "Boshqa summa olingan bo'lsa — «Yo'q» (qoldiqda o'zgarish bo'ldi) ni tanlang.")
         files = await self._resolve_uploads(uid, photos)
         if method == "karta" and uzs > 0 and not files:
             raise ServiceError("Karta orqali to'lov uchun kamida 1 ta skrinshot yuklang.")

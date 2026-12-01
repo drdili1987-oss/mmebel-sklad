@@ -141,6 +141,8 @@ def compute_account(client: str, orders: dict, history: dict | None, products: d
             "driver": o.get("driver", ""),
             "delivery_price": o.get("delivery_price", ""),
             "serial": o.get("serial", ""),
+            "worker_name": o.get("worker_name") or "",
+            "collect_uzs": o.get("collect_uzs"),
             "gross": order_gross(o, products),
             "discount": order_discount(o),
             "net": order_net(o, products),

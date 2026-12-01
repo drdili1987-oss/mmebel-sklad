@@ -272,3 +272,6 @@ button.unread-banner { width: 100%; text-align: left; cursor: pointer; color: va
 .btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-bright); border-color: var(--accent-bright); }
 .row.muted { opacity: .6; }
 .unread-banner.danger-banner { background: color-mix(in srgb, var(--st-late) 14%, transparent); border-color: var(--st-late); color: var(--st-late); }
+.row-link { all: unset; display: block; flex: 1 1 0; min-width: 0; cursor: pointer; }
+.row-link:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; border-radius: var(--radius-s); }
+input.locked { background: var(--accent-soft); color: var(--muted, inherit); cursor: not-allowed; }
