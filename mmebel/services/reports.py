@@ -165,14 +165,18 @@ class ReportService:
         for o in (await self._orders()).values():
             if o.get("status") != ST_PREPARING:
                 continue
-            pid = product_label(o) or "—"  # Matrasli/Kapotli alohida ishlab chiqariladi
-            a = agg.setdefault(pid, {"product_id": pid, "count": 0, "orders": 0, "nearest": None, "overdue": 0})
-            a["count"] += order_amount(o)
-            a["orders"] += 1
+            from .orders import order_items
+            # Ko'p mebelli zakaz (Comfort) — har bir mebel alohida; Matrasli/Kapotli alohida ishlab chiqariladi
+            lines = [(f"{it['name']} · {it['variant']}" if it.get("variant") else it.get("name", "—"),
+                      int(it.get("qty") or 1)) for it in order_items(o)] or [(product_label(o) or "—", order_amount(o))]
             d = parse_date(o.get("due_date"))
-            if d and (a["nearest"] is None or d < a["nearest"]):
-                a["nearest"] = d
-            a["overdue"] += is_overdue(o.get("due_date"), o.get("status"), ACTIVE_STATUSES)
+            for pid, cnt in lines:
+                a = agg.setdefault(pid, {"product_id": pid, "count": 0, "orders": 0, "nearest": None, "overdue": 0})
+                a["count"] += cnt
+                a["orders"] += 1
+                if d and (a["nearest"] is None or d < a["nearest"]):
+                    a["nearest"] = d
+                a["overdue"] += is_overdue(o.get("due_date"), o.get("status"), ACTIVE_STATUSES)
         rows = list(agg.values())
         rows.sort(key=lambda r: (r["nearest"] is None, r["nearest"] or now().date(), -r["count"]))
         for r in rows:

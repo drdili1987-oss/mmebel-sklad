@@ -15,6 +15,7 @@ from aiohttp import web
 from ..constants import ROLE_ADMIN, ROLE_OMBORCHI, ROLE_YIGUVCHI
 from ..services import NotFound, ServiceError
 from ..services.finance import order_client
+from ..services.orders import public_items
 from ..services.workers import MAX_PHOTOS, staff_holder, worker_holder
 from ..utils import money, to_int
 from .api import actor, body, requires
@@ -43,6 +44,7 @@ def w_order(oid: str, o: dict) -> dict:
     return {
         "id": oid, "serial": o.get("serial", ""), "product_id": o.get("product_id", ""),
         "variant": o.get("variant", ""), "amount": to_int(o.get("amount"), 1), "client_name": order_client(o),
+        "items": public_items(o) or None,
         "comment": o.get("comment", ""), "due_date": o.get("due_date", ""), "status": o.get("status", ""),
         "collect_uzs": (int(o["collect_uzs"]) if o.get("collect_uzs") not in (None, "")
                         else int(round(float(o["collect"]) * 1000)) if o.get("collect") not in (None, "") else None),

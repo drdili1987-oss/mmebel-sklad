@@ -27,6 +27,7 @@ from ..constants import (
 )
 from ..services import Conflict, NotFound, ServiceError
 from ..services.finance import order_client, order_gross
+from ..services.orders import order_items, public_items
 from ..utils import is_overdue, iter_records, last_months, money, now, parse_date, product_key, to_int
 from .auth import AuthError, TgUser, validate_init_data
 
@@ -208,9 +209,13 @@ def order_out(oid: str, o: dict, role: str) -> dict:
     out["overdue"] = is_overdue(o.get("due_date"), o.get("status", ""), ACTIVE_STATUSES)
     if role == ROLE_ADMIN:
         out["total_price"] = order_gross(o)
+        if out.get("items"):
+            out["items"] = order_items(o)
     else:
         for f in PRICE_FIELDS + ("pickup_discount", "delivery_price"):
             out.pop(f, None)
+        if out.get("items"):   # ko'p mebelli zakaz: narxlar faqat adminga
+            out["items"] = public_items(o)
     if role == ROLE_XODIM:
         out.pop("collect", None)
         out.pop("collect_uzs", None)
@@ -483,6 +488,7 @@ async def order_create(request):
         amount=d.get("amount"), due_date=d.get("due_date", ""), comment=d.get("comment", ""),
         source="admin", custom_price=d.get("price"), variant=d.get("variant"), changed=d.get("changed") is True,
         serial=d.get("serial"), collect=d.get("collect"),
+        items=d.get("items") if d.get("items") is not None else None,
     )
     if d.get("new_client"):
         await S(request).catalog.add_client_if_missing(o["client_name"])
@@ -499,8 +505,9 @@ async def order_edit(request):
                                      comment=d.get("comment"),
                                      changed=d.get("changed") if isinstance(d.get("changed"), bool) else None,
                                      serial=d.get("serial"), collect=d.get("collect"),
-                                     product=d.get("product"), price=d.get("price"))
-    if {"price", "product_id"} & set(o.get("_changes") or {}) and o.get("status") not in ACTIVE_STATUSES:
+                                     product=d.get("product"), price=d.get("price"),
+                                     items=d.get("items") if d.get("items") is not None else None)
+    if {"price", "product_id", "items"} & set(o.get("_changes") or {}) and o.get("status") not in ACTIVE_STATUSES:
         await S(request).finance.recalc(order_client(o))   # yetkazilgan buyurtma narxi o'zgarsa — qarz qayta hisoblanadi
     await E(request).order_edited(oid, o, actor(request))
     return web.json_response(order_out(oid, o, request["role"]))
@@ -847,6 +854,38 @@ async def user_revoke(request):
     await S(request).users.remove(actor(request), request.match_info["uid"])
     await S(request).sessions.revoke_user(request.match_info["uid"])
     await S(request).push.unregister_user(request.match_info["uid"])
+    return web.json_response({"ok": True})
+
+
+# ================= Comfort narxlari (faqat admin) =================
+@routes.get("/api/comfort/prices")
+@requires(ROLE_ADMIN)
+async def comfort_prices(request):
+    from ..services.comfort import KIND_LABELS
+    return web.json_response({"items": await S(request).comfort.items(), "kinds": KIND_LABELS})
+
+
+@routes.put("/api/comfort/prices/{key}")
+@requires(ROLE_ADMIN)
+async def comfort_price_set(request):
+    d = await body(request)
+    return web.json_response(await S(request).comfort.set_price(actor(request), request.match_info["key"],
+                                                                d.get("price")))
+
+
+@routes.post("/api/comfort/prices")
+@requires(ROLE_ADMIN)
+async def comfort_price_add(request):
+    d = await body(request)
+    rec = await S(request).comfort.add(actor(request), name=str(d.get("name", "")), kind=str(d.get("kind", "")),
+                                       price=d.get("price"), whole=d.get("whole") is True)
+    return web.json_response(rec, status=201)
+
+
+@routes.delete("/api/comfort/prices/{key}")
+@requires(ROLE_ADMIN)
+async def comfort_price_delete(request):
+    await S(request).comfort.remove(actor(request), request.match_info["key"])
     return web.json_response({"ok": True})
 
 

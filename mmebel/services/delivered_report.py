@@ -153,8 +153,13 @@ def as_pdf(rows: list[dict], *, title: str, subtitle: str) -> bytes:
             x = margin
             for (_, w, al), v in zip(cols, vals, strict=True):
                 text = v
-                while c.stringWidth(text, "DejaVu", 12) > w - 6 * mm and len(text) > 2:
+                size = 12
+                # Ko'p mebelli (Comfort) zakaz nomi uzun — avval shriftni kichraytiramiz, keyin qisqartiramiz
+                while size > 7 and c.stringWidth(text, "DejaVu", size) > w - 6 * mm:
+                    size -= 0.5
+                while c.stringWidth(text, "DejaVu", size) > w - 6 * mm and len(text) > 2:
                     text = text[:-2] + "…"
+                c.setFont("DejaVu", size)
                 if al == "r":
                     c.drawRightString(x + w - 3 * mm, y - row_h + 3.4 * mm, text)
                 else:

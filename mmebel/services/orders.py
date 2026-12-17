@@ -32,10 +32,44 @@ from ..utils import (
     product_key,
     product_label,
 )
+from .comfort import _norm, is_comfort
 from .errors import Conflict, NotFound, ServiceError, run_tx
 from .finance import order_amount, order_client, order_gross, order_net, to_usd
 
 MAX_AMOUNT = 10_000
+MAX_ITEMS = 30
+MAX_ITEM_QTY = 100
+
+
+def items_label(items: list[dict]) -> str:
+    """Ko'p mebelli zakaz nomi: 'BF 07 · krovat + BF 246 · tryumo ×2 + Shkaf D 100'."""
+    parts = []
+    for it in items:
+        t = str(it.get("name") or "")
+        if it.get("variant"):
+            t += f" ({it['variant']})"
+        if to_qty(it.get("qty")) > 1:
+            t += f" ×{to_qty(it.get('qty'))}"
+        parts.append(t)
+    return " + ".join(parts)[:300]
+
+
+def to_qty(v) -> int:
+    n = parse_number(v)
+    return int(n) if n and n > 0 else 1
+
+
+def order_items(o: dict) -> list[dict]:
+    items = o.get("items")
+    if isinstance(items, dict):   # Firebase ro'yxatni ba'zan {"0": ..} ko'rinishida qaytaradi
+        items = [items[k] for k in sorted(items, key=lambda x: int(x) if str(x).isdigit() else 0)]
+    return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def public_items(o: dict) -> list[dict]:
+    """Narxsiz ko'rinish (omborchi, xodim, yig'uvchi)."""
+    return [{k: it[k] for k in ("name", "variant", "qty", "kind") if it.get(k) not in (None, "")}
+            for it in order_items(o)]
 
 
 class OrderService:
@@ -101,10 +135,15 @@ class OrderService:
     async def create(self, actor_id, *, client_name: str, product: str, amount, due_date: str,
                      comment: str = "", source: str = "admin", client_tg_id=None,
                      custom_price=None, allow_past: bool = False, variant=None, changed: bool = False,
-                     serial=None, collect=None, known_only: bool = False) -> dict:
+                     serial=None, collect=None, known_only: bool = False, items=None) -> dict:
         client_name = clean_text(client_name, 80)
         if not client_name or not is_valid_key(client_name):
             raise ServiceError("Mijoz nomi bo'sh yoki unda . $ # [ ] / belgilari bor.")
+        if items is not None:
+            return await self._create_multi(actor_id, client_name=client_name, items=items, due_date=due_date,
+                                            comment=comment, source=source, allow_past=allow_past,
+                                            changed=changed, serial=serial, collect=collect,
+                                            client_tg_id=client_tg_id)
         serial_txt = await self._check_serial(serial, client_name)
         collect_v, collect_uzs = await self._collect_fields(collect)
         name = clean_text(product, 60)
@@ -181,6 +220,109 @@ class OrderService:
         return dict(record, product_name=(product_rec or {}).get("nomi", pid),
                     product_model=(product_rec or {}).get("modeli", ""))
 
+    # ---------- ko'p mebelli zakaz (Comfort: komplekt + aralash narx) ----------
+    async def _parse_items(self, client_name: str, raw) -> list[dict]:
+        """Bloklarni tekshiradi. Comfort ro'yxatidagi mebel narxi bo'sh bo'lsa — ro'yxat narxi (auto)."""
+        if not is_comfort(client_name):
+            raise ServiceError("Bir nechta mebelli zakaz (bloklar) faqat Comfort uchun.")
+        if not isinstance(raw, list):
+            raise ServiceError("Mebellar ro'yxati noto'g'ri.")
+        raw = [r for r in raw if isinstance(r, dict) and str(r.get("name") or r.get("key") or "").strip()]
+        if not raw:
+            raise ServiceError("Kamida bitta mebel kiriting.")
+        if len(raw) > MAX_ITEMS:
+            raise ServiceError(f"Bitta zakazda {MAX_ITEMS} tadan ko'p mebel bo'lmasin.")
+        prices = await self.finance.comfort.lookup()
+        out = []
+        for n, r in enumerate(raw, 1):
+            ref = prices.get(str(r.get("key") or "")) or prices.get(_norm(r.get("name")))
+            name = ref["name"] if ref else clean_text(r.get("name"), 60)
+            if not name or any(ord(c) < 32 for c in name):
+                raise ServiceError(f"{n}-mebel: nomini kiriting.")
+            qty = parse_number(r.get("qty", 1))
+            if qty is None or qty != int(qty) or not (0 < qty <= MAX_ITEM_QTY):
+                raise ServiceError(f"{name}: soni 1 dan {MAX_ITEM_QTY} gacha butun son bo'lsin.")
+            if r.get("price") in (None, ""):
+                if not ref:
+                    raise ServiceError(f"{name}: Comfort narxlar ro'yxatida yo'q — narxini kiriting.")
+                unit = money(ref["price"])
+            else:
+                unit = self._parse_price(r.get("price"))
+            variant = await self.finance.catalog.normalize_variant(r.get("variant"))
+            item = {"name": name, "qty": int(qty), "price": unit, "sum": money(unit * int(qty)),
+                    "auto": bool(ref) and unit == money(ref["price"])}
+            if ref:
+                item["key"] = ref["key"]
+                item["kind"] = ref.get("kind", "")
+                if ref.get("stock"):
+                    item["stock"] = ref["stock"]   # butun mebel — omborda sanaladi (qismlar sanalmaydi)
+            if variant:
+                item["variant"] = variant
+            out.append(item)
+        return out
+
+    async def _reserve_items(self, items: list[dict]) -> None:
+        for it in items:
+            it["deducted"] = await self.inventory.reserve(it["stock"], it["qty"]) if it.get("stock") else 0
+
+    async def _release_items(self, items: list[dict]) -> int:
+        back = 0
+        for it in items:
+            n = to_qty(it.get("deducted")) if parse_number(it.get("deducted")) else 0
+            if it.get("stock") and n:
+                await self.inventory.release(it["stock"], n)
+                back += n
+        return back
+
+    @staticmethod
+    def _items_fields(items: list[dict]) -> dict:
+        total = money(sum(it["sum"] for it in items))
+        return {"items": items, "product_id": items_label(items), "amount": 1, "price": total,
+                "total_price": total, "deducted_qty": 0}
+
+    async def _create_multi(self, actor_id, *, client_name: str, items, due_date: str, comment: str, source: str,
+                            allow_past: bool, changed: bool, serial, collect, client_tg_id) -> dict:
+        if source == "diller":
+            raise ServiceError("Bunday zakazni faqat admin ochadi.")
+        parsed = await self._parse_items(client_name, items)
+        serial_txt = await self._check_serial(serial, client_name)
+        collect_v, collect_uzs = await self._collect_fields(collect)
+        due = normalize_due_date(due_date, allow_past=allow_past)
+        if not due:
+            raise ServiceError("Sana noto'g'ri. Format: KK.OO.YYYY (bugundan oldin bo'lmasin).")
+        oid = await self._new_id(parsed[0].get("key", "").split("_")[0] or product_key(parsed[0]["name"]))
+        await self._reserve_items(parsed)
+        record = {
+            "order_id": oid, "client_name": client_name, "due_date": due, "comment": clean_text(comment, 500),
+            "status": ST_PREPARING, "source": source, "created_at": now_str(), "created_by": str(actor_id),
+            "month": month_key(), "multi": True, **self._items_fields(parsed),
+        }
+        if serial_txt:
+            record["serial"] = serial_txt
+        if collect_v is not None:
+            record["collect"] = collect_v
+            record["collect_uzs"] = collect_uzs
+        if changed is True:
+            record["changed"] = True
+        if client_tg_id is not None:
+            record["client_tg_id"] = str(client_tg_id)
+        try:
+            await self.store.set(f"orders/{oid}", record)
+        except Exception:
+            await self._release_items(parsed)
+            raise
+        await self._audit(actor_id, oid, "create", {"items": len(parsed), "client": client_name,
+                                                    "total": record["total_price"]})
+        return dict(record, product_name=record["product_id"], product_model="")
+
+    async def _edit_items(self, order: dict, raw) -> tuple[dict, dict]:
+        parsed = await self._parse_items(order_client(order), raw)
+        old = order_items(order)
+        await self._release_items(old)          # avval eski ayirilganlar omborga qaytadi
+        await self._reserve_items(parsed)
+        fields = self._items_fields(parsed)
+        return fields, {"items": fields["product_id"], "price": f"{fields['total_price']:g}$"}
+
     @staticmethod
     def _parse_price(price) -> float:
         unit = parse_number(price)
@@ -236,9 +378,12 @@ class OrderService:
                 raise ServiceError("Faqat o'zingiz bergan zakazni bekor qila olasiz.")
         allowed = {ST_PREPARING} if only_preparing else set(ACTIVE_STATUSES)
         await self._transition(order_id, allowed, ST_CANCELLED)
-        deducted = parse_number(order.get("deducted_qty"))
-        qty = int(deducted) if deducted is not None and deducted >= 0 else order_amount(order)
-        await self.inventory.release(order.get("product_id", ""), qty)
+        if order_items(order):
+            qty = await self._release_items(order_items(order))
+        else:
+            deducted = parse_number(order.get("deducted_qty"))
+            qty = int(deducted) if deducted is not None and deducted >= 0 else order_amount(order)
+            await self.inventory.release(order.get("product_id", ""), qty)
         await self.store.update(f"orders/{order_id}", {"cancelled_at": now_str(), "cancelled_by": str(actor_id),
                                                         "deducted_qty": 0})
         await self._audit(actor_id, order_id, "cancel", {"returned": qty})
@@ -306,11 +451,22 @@ class OrderService:
 
     # ---------- tahrirlash ----------
     async def edit(self, actor_id, order_id: str, *, amount=None, due_date=None, comment=None, changed=None,
-                   serial=None, collect=None, product=None, price=None) -> dict:
+                   serial=None, collect=None, product=None, price=None, items=None) -> dict:
         """Admin tahriri. Faol buyurtmada hammasi; yetkazilganda — tartib raqam, qoldiq va narx."""
         order = await self.get(order_id)
         updates: dict = {}
         changes: dict = {}
+        if order_items(order):
+            if product not in (None, "") or amount is not None or price not in (None, ""):
+                raise ServiceError("Bu zakazda bir nechta mebel bor — mebellar va narxlarni bloklar orqali o'zgartiring.")
+            if items is not None:
+                if order.get("status") not in ACTIVE_STATUSES:
+                    raise Conflict("Mebellarni faqat faol buyurtmada o'zgartirish mumkin.")
+                f, ch = await self._edit_items(order, items)
+                updates.update(f)
+                changes.update(ch)
+        elif items is not None:
+            raise ServiceError("Bu zakaz bitta mebelli — mebelni oddiy tahrir orqali o'zgartiring.")
         # Tartib raqam va qoldiq summani yetkazilgandan keyin ham to'g'rilash mumkin (PDF/hisob uchun)
         if serial is not None:
             s_txt = await self._check_serial(serial, order_client(order), exclude_id=order_id)
@@ -327,7 +483,8 @@ class OrderService:
                 updates["collect_uzs"] = c_uzs
                 changes["collect"] = f"{c_uzs:,}".replace(",", " ") + " so'm" if c_uzs is not None else "—"
         status = order.get("status")
-        only_meta = amount is None and due_date is None and comment is None and changed is None and product is None
+        only_meta = (amount is None and due_date is None and comment is None and changed is None and product is None
+                     and items is None)
         if status not in ACTIVE_STATUSES and not only_meta:
             raise Conflict("Mebel, soni, muddat va izohni faqat faol buyurtmada o'zgartirish mumkin.")
         if price not in (None, "") and status not in ACTIVE_STATUSES and status not in DELIVERED_STATUSES:
@@ -435,4 +592,4 @@ class OrderService:
                                             "details": details, "by": str(actor_id), "at": now_str()})
 
 
-__all__ = ["OrderService"]
+__all__ = ["OrderService", "order_items", "items_label", "public_items"]

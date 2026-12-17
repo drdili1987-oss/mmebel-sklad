@@ -277,3 +277,31 @@ button.unread-banner { width: 100%; text-align: left; cursor: pointer; color: va
 input.locked { background: var(--accent-soft); color: var(--muted, inherit); cursor: not-allowed; }
 .option-stack .chips { flex-direction: column; align-items: stretch; }
 .option-stack .chips button { width: 100%; text-align: left; padding: 12px 14px; }
+/* Comfort: bir nechta mebelli zakaz (bloklar) */
+.actions.three { grid-template-columns: 1.2fr .8fr 1fr; }
+.blocks { display: grid; gap: 10px; margin: 4px 0 10px; }
+.block { border: 1px solid var(--line); border-radius: var(--radius-l); padding: 10px 12px 4px; background: var(--bg); }
+.block-head { display: flex; align-items: center; gap: 8px; }
+.block-head b { flex: 0 0 auto; }
+.block-head .muted { flex: 1 1 auto; text-align: right; }
+.icon-btn { border: 0; background: transparent; color: var(--muted); font-size: 16px; min-width: 36px; min-height: 36px;
+  border-radius: 999px; cursor: pointer; }
+.icon-btn:hover { background: var(--line); }
+.blocks-total { display: flex; justify-content: space-between; align-items: baseline; margin: 12px 0 4px;
+  padding: 12px 14px; border-radius: var(--radius-l); background: var(--accent-soft); }
+.blocks-total span { font-size: 13px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
+.blocks-total b { font-size: 26px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.items-list { background: var(--bg); border-radius: var(--radius-l); padding: 6px 12px; margin: 10px 0; }
+.item-row { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.item-row:last-child { border-bottom: 0; }
+.item-row .grow { flex: 1 1 auto; min-width: 0; }
+.item-row .n { color: var(--muted); min-width: 20px; }
+.item-row .q { color: var(--muted); white-space: nowrap; }
+.item-row .p { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.item-row.total { font-weight: 600; }
+.price-row { display: flex; align-items: center; gap: 8px; }
+.price-row .price-inp { width: 86px; flex: 0 0 auto; }
+.price-row .small-btn { width: auto; padding: 8px 10px; flex: 0 0 auto; }
+.price-row .price-inp { padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--text); font: inherit; }
+.price-row .grow { min-width: 0; }

@@ -6,6 +6,7 @@ from aiohttp import web
 from ..constants import ACTIVE_STATUSES, DELIVERED_STATUSES, ST_PREPARING, ST_SETTLED
 from ..services import ServiceError
 from ..services.finance import order_gross
+from ..services.orders import order_items
 from ..utils import is_overdue, money, product_key, to_int
 from .api import body
 
@@ -39,6 +40,8 @@ def d_order(oid: str, o: dict, me: int) -> dict:
         "comment": o.get("comment", ""),
         "price": money(o.get("price") or 0),
         "total_price": order_gross(o),
+        "items": [{k: it.get(k) for k in ("name", "variant", "qty", "price", "sum") if it.get(k) not in (None, "")}
+                  for it in order_items(o)] or None,
         "driver": o.get("driver", ""),
         "own": own,
         "overdue": is_overdue(o.get("due_date"), st, ACTIVE_STATUSES),

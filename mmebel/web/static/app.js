@@ -4,6 +4,9 @@
 "use strict";
 /* Mebel nomi + variant (Matrasli/Kapotli). Variantsiz — bazoviy. */
 const plabel = (o) => (o && o.variant ? `${o.product_id} · ${o.variant}` : (o && o.product_id) || "");
+const isMulti = (o) => !!(o && Array.isArray(o.items) && o.items.length);
+/* Sarlavha: ko'p mebelli (Comfort) zakazda — «4 ta mebel», aks holda «BF07 × 2» */
+const otitle = (o) => (isMulti(o) ? `${o.items.reduce((a, i) => a + (Number(i.qty) || 1), 0)} ta mebel (aralash)` : `${plabel(o)} × ${o.amount}`);
 
 const tg = window.Telegram && window.Telegram.WebApp;
 const IN_TELEGRAM = !!(tg && tg.initData);
@@ -573,7 +576,7 @@ function orderCard(o, showStatus) {
     unreadTag(o),
     o.changed ? el("span", { class: "chgtag" }, "❗️ O'zgarishli") : null,
     el("div", {}, o.serial ? el("span", { class: "serial" }, `№${o.serial}`) : null,
-      el("span", { class: "code" }, plabel(o)), el("span", { class: "qty" }, `× ${o.amount}`),
+      el("span", { class: "code" }, plabel(o)), isMulti(o) ? null : el("span", { class: "qty" }, `× ${o.amount}`),
       o.status !== "Tayyorlanmoqda" || showStatus ? el("span", { style: "margin-left:8px" }, el("span", { class: `badge ${edgeClass(o.status)}` }, o.status)) : null),
     el("div", { class: "line2" }, el("span", { class: "client" }, o.client_name || "—"),
       el("span", { class: "due" }, showStatus ? fdate(o.delivered_at || o.created_at) : fdate(o.due_date))),
@@ -594,12 +597,12 @@ async function orderSheet(id) {
     const kv = el("dl", { class: "kv" },
       o.serial ? [el("dt", {}, "Tartib raqam"), el("dd", {}, el("b", {}, `№${o.serial}`))] : null,
       el("dt", {}, "Diller"), el("dd", {}, o.client_name || "—"),
-      el("dt", {}, "Soni"), el("dd", {}, `${o.amount} ta`),
+      isMulti(o) ? null : [el("dt", {}, "Soni"), el("dd", {}, `${o.amount} ta`)],
       el("dt", {}, "Muddat"), el("dd", { class: o.overdue ? "pos" : "" }, `${fdate(o.due_date)}${o.overdue ? " (kechikkan)" : ""}`),
       el("dt", {}, "Holati"), el("dd", {}, el("span", { class: `badge ${edgeClass(o.status)}` }, o.status)),
       o.changed ? [el("dt", {}, "Turi"), el("dd", {}, el("span", { class: "chgtag", style: "margin:0" }, "❗️ O'zgarishli mebel"))] : null,
       o.comment ? [el("dt", {}, "Izoh"), el("dd", {}, o.comment)] : null,
-      role === "admin" && o.total_price ? [el("dt", {}, "Narxi"), el("dd", {}, `${money(o.price)} × ${o.amount} = ${money(o.total_price)}`)] : null,
+      role === "admin" && o.total_price && !isMulti(o) ? [el("dt", {}, "Narxi"), el("dd", {}, `${money(o.price)} × ${o.amount} = ${money(o.total_price)}`)] : null,
       staff && o.collect != null ? [el("dt", {}, "Mijozdan qoldiq"), el("dd", {}, o.collect_uzs != null ? uzsUsd(o.collect_uzs) : uzsUsd(Number(o.collect) * 1000))] : null,
       o.worker_name && ACTIVE.includes(o.status) ? [el("dt", {}, "Yig'uvchi"), el("dd", {}, `🧰 ${o.worker_name}`)] : null,
       o.driver ? [el("dt", {}, o.worker_name ? "Yig'uvchi" : "Haydovchi"), el("dd", {}, `${o.driver}${o.delivery_price && o.delivery_price !== "0$" ? " · " + o.delivery_price : ""}`)] : null,
@@ -652,7 +655,7 @@ async function orderSheet(id) {
         el("button", { class: "btn", type: "button", on: { click: () => deliverSheet(o, true, done) } }, "🏠 O'zi olib ketdi")));
       if (role === "admin") actions.appendChild(el("button", { class: "btn ghost", type: "button", on: { click: () => editOrderSheet(o, done) } }, "✏️ O'zgartirish"));
       actions.appendChild(el("button", { class: "btn danger", type: "button", on: { click: async (e) => {
-        if (!(await confirmDlg(`${plabel(o)} × ${o.amount} (${o.client_name}) bekor qilinsinmi? Ombordan ayirilgani qaytariladi.`))) return;
+        if (!(await confirmDlg(`${otitle(o)} (${o.client_name}) bekor qilinsinmi? Ombordan ayirilgani qaytariladi.`))) return;
         const r = await act(e.target, () => api("POST", `/api/orders/${encodeURIComponent(o.id)}/cancel`), "Buyurtma bekor qilindi");
         if (r) done();
       } } }, "Buyurtmani bekor qilish"));
@@ -670,7 +673,8 @@ async function orderSheet(id) {
     }
     const pays = el("div");
     if (staff && (o.worker_id || o.handover) && !isActive) loadOrderPays(o.id, pays);
-    return el("div", {}, el("div", { class: "code-big" }, `${o.serial ? "№" + o.serial + " · " : ""}${plabel(o)} × ${o.amount}`), info, kv, pays, actions);
+    return el("div", {}, el("div", { class: "code-big" }, `${o.serial ? "№" + o.serial + " · " : ""}${otitle(o)}`),
+      isMulti(o) ? itemsList(o.items, role === "admin") : null, info, kv, pays, actions);
   });
 }
 
@@ -772,6 +776,10 @@ function deliverSheet(o, pickup, onDone) {
 }
 
 function editOrderSheet(o, onDone, metaOnly) {
+  if (isMulti(o) && !metaOnly) {
+    comfortPrices().then((prices) => editMultiSheet(o, onDone, prices)).catch((e) => toast(e.message, true));
+    return;
+  }
   sheet((close) => {
     const serial = el("input", { type: "text", maxlength: "20", value: o.serial || "", placeholder: "Masalan: 001" });
     const oldUzs = o.collect_uzs != null ? o.collect_uzs : o.collect != null ? Number(o.collect) * 1000 : null;
@@ -793,7 +801,7 @@ function editOrderSheet(o, onDone, metaOnly) {
       if (serial.value.trim() !== (o.serial || "")) body.serial = serial.value.trim();
       const cv = collect.value === "" ? null : Number(collect.value);
       if (cv !== oldCollect && !(cv === null && o.collect == null)) body.collect = cv === null ? "" : cv;
-      if (price.value !== "" && Number(price.value) !== Number(o.price)) body.price = Number(price.value);
+      if (!isMulti(o) && price.value !== "" && Number(price.value) !== Number(o.price)) body.price = Number(price.value);
       if (!metaOnly) {
         if (product.value.trim() && product.value.trim() !== o.product_id) body.product = product.value.trim();
         if (Number(amount.value) !== Number(o.amount)) body.amount = Number(amount.value);
@@ -808,12 +816,133 @@ function editOrderSheet(o, onDone, metaOnly) {
     return el("div", {}, el("h2", {}, `${plabel(o)} — o'zgartirish`),
       el("div", { class: "actions two", style: "margin-top:0" }, field("Tartib raqam", serial), field("Mijozdan qoldiq (ming so'm)", collectU.node)),
       metaOnly ? null : field("Mebel nomi", el("div", {}, product, dl)),
-      field("1 dona narxi ($)", price),
-      metaOnly ? el("p", { class: "muted small" }, "Narx o'zgarsa, diller qarzi avtomatik qayta hisoblanadi.") : null,
+      isMulti(o) ? el("p", { class: "muted small" }, "Bir nechta mebelli zakaz: mebellar va narxlar faqat faol paytda o'zgartiriladi.") : field("1 dona narxi ($)", price),
+      metaOnly && !isMulti(o) ? el("p", { class: "muted small" }, "Narx o'zgarsa, diller qarzi avtomatik qayta hisoblanadi.") : null,
       metaOnly ? null : [field("Soni", amount), field("Muddat", due), field("Izoh", comment), field("O'zgarishli mebelmi?", chg),
         el("p", { class: "muted small" }, "Mebel yoki soni o'zgarsa, ombor qoldig'i avtomatik to'g'rilanadi. Yangi mebel tanlansa va narx o'zgartirilmasa — katalog narxi qo'yiladi.")],
       el("div", { class: "actions" }, btn));
   });
+}
+
+/* ================= COMFORT: bir nechta mebelli zakaz (bloklar) ================= */
+function editMultiSheet(o, onDone, prices) {
+  sheet((close) => {
+    const blocks = blocksEditor(prices, S.me.meta.variants || [], o.items);
+    const serial = el("input", { type: "text", maxlength: "20", value: o.serial || "" });
+    const oldUzs = o.collect_uzs != null ? o.collect_uzs : o.collect != null ? Number(o.collect) * 1000 : null;
+    const collectU = uzsInput({ value: oldUzs != null ? oldUzs / 1000 : "", placeholder: "Bo'sh — belgilanmagan" });
+    const due = el("input", { type: "date", value: toIso(o.due_date), min: isoToday() });
+    const comment = el("textarea", { maxlength: "500" }, o.comment || "");
+    const btn = el("button", { class: "btn", type: "button" }, "O'zgarishlarni saqlash");
+    btn.addEventListener("click", async () => {
+      const err = blocks.check();
+      if (err) { toast(err, true); return; }
+      const body = { items: blocks.items() };
+      if (serial.value.trim() !== (o.serial || "")) body.serial = serial.value.trim();
+      const cv = collectU.input.value === "" ? null : Number(collectU.input.value);
+      if (cv !== (oldUzs != null ? oldUzs / 1000 : null)) body.collect = cv === null ? "" : cv;
+      if (due.value && due.value !== toIso(o.due_date)) body.due_date = due.value;
+      if (comment.value !== (o.comment || "")) body.comment = comment.value;
+      const r = await act(btn, () => api("PATCH", `/api/orders/${encodeURIComponent(o.id)}`, body), "Saqlandi");
+      if (r) { close(); onDone(); }
+    });
+    return el("div", {}, el("h2", {}, `${o.serial ? "№" + o.serial + " · " : ""}o'zgartirish`), blocks.node,
+      el("div", { class: "actions two", style: "margin-top:0" }, field("Tartib raqam", serial), field("Muddat", due)),
+      field("Mijozdan qoldiq (ming so'm)", collectU.node), field("Izoh", comment),
+      el("p", { class: "muted small" }, "Komplekt yoki butun mebel o'zgarsa, ombor qoldig'i avtomatik to'g'rilanadi. Qismlar omborda sanalmaydi."),
+      el("div", { class: "actions" }, btn));
+  });
+}
+
+const normName = (x) => String(x || "").toLowerCase().replace(/[^0-9a-z]/g, "");
+const isComfort = (c) => String(c || "").trim().toLowerCase() === "comfort";
+let COMFORT_PRICES = null;
+async function comfortPrices(force) {
+  if (!COMFORT_PRICES || force) COMFORT_PRICES = (await api("GET", "/api/comfort/prices")).items;
+  return COMFORT_PRICES;
+}
+/* Zakaz ichidagi mebellar ro'yxati. Narx faqat admin/dillerga */
+function itemsList(items, withPrice) {
+  const total = items.reduce((a, i) => a + (Number(i.sum) || Number(i.price || 0) * (Number(i.qty) || 1)), 0);
+  return el("div", { class: "items-list" },
+    items.map((it, n) => el("div", { class: "item-row" },
+      el("span", { class: "n" }, `${n + 1}.`),
+      el("span", { class: "grow" }, it.name, it.variant ? el("span", { class: "muted" }, ` · ${it.variant}`) : null),
+      el("span", { class: "q" }, `× ${it.qty || 1}`),
+      withPrice ? el("b", { class: "p" }, money(Number(it.sum) || Number(it.price || 0) * (Number(it.qty) || 1))) : null)),
+    withPrice ? el("div", { class: "item-row total" }, el("span", { class: "grow" }, "Umumiy narx"), el("b", { class: "p" }, money(total))) : null);
+}
+/* Bloklar: Mebel + Variant + Soni + Narx. Comfort ro'yxatidagi mebel tanlansa narx o'zi qo'yiladi */
+function blocksEditor(prices, variants, initial) {
+  const byName = new Map(prices.map((p) => [normName(p.name), p]));
+  const dlId = "comfort-dl-" + Math.random().toString(36).slice(2, 7);
+  const dl = el("datalist", { id: dlId }, prices.map((p) => el("option", { value: p.name }, `${money(p.price)}`)));
+  const list = el("div", { class: "blocks" });
+  const totalB = el("b", {}, money(0));
+  const rows = [];
+  const recalc = () => {
+    let t = 0;
+    rows.forEach((r, i) => {
+      r.num.textContent = `${i + 1}-mebel`;
+      const q = Number(r.qty.value) || 0, pr = Number(r.price.value) || 0;
+      t += q * pr;
+      r.sum.textContent = r.price.value !== "" && q ? `= ${money(q * pr)}` : "";
+    });
+    totalB.textContent = money(t);
+  };
+  const addRow = (init) => {
+    const it = init || {};
+    const name = el("input", { type: "text", list: dlId, maxlength: "60", placeholder: "Qidiring: BF 07 krovat, D 100, prixojka 140", autocomplete: "off", value: it.name || "" });
+    const variant = el("select", {}, el("option", { value: "" }, "Bazoviy"), (variants || []).map((v) => el("option", { value: v }, v)));
+    variant.value = it.variant && (variants || []).includes(it.variant) ? it.variant : "";
+    const qty = el("input", { type: "number", min: "1", max: "100", inputmode: "numeric", value: String(it.qty || 1) });
+    const price = el("input", { type: "number", min: "0", step: "0.5", inputmode: "decimal", placeholder: "Narx, $", value: it.price != null && it.price !== "" ? String(it.price) : "" });
+    const hint = el("p", { class: "muted small", style: "margin:4px 2px 0" }, "");
+    const sum = el("span", { class: "muted small" }, "");
+    const num = el("b", {}, "");
+    let touched = it.auto === false;   // admin qo'lda yozgan narx ro'yxat narxi bilan almashtirilmaydi
+    const sync = () => {
+      const ref = byName.get(normName(name.value));
+      if (ref && !touched) price.value = String(ref.price);
+      hint.textContent = !name.value.trim() ? "" : ref
+        ? (Number(price.value) === Number(ref.price) ? `Comfort narxi: ${money(ref.price)}` : `Ro'yxat narxi ${money(ref.price)} — siz ${price.value === "" ? "—" : money(Number(price.value))} yozdingiz`)
+        : "Ro'yxatda yo'q — narxini qo'lda yozing.";
+      recalc();
+    };
+    name.addEventListener("input", () => { if (!byName.get(normName(name.value))) touched = false; sync(); });
+    price.addEventListener("input", () => { const ref = byName.get(normName(name.value)); touched = !ref || Number(price.value) !== Number(ref.price); sync(); });
+    qty.addEventListener("input", recalc);
+    const del = el("button", { class: "icon-btn", type: "button", title: "Olib tashlash", "aria-label": "Olib tashlash" }, "✕");
+    const r = { name, variant, qty, price, sum, num, node: null };
+    del.addEventListener("click", () => {
+      if (rows.length <= 1) { name.value = ""; price.value = ""; touched = false; sync(); return; }
+      rows.splice(rows.indexOf(r), 1); r.node.remove(); recalc();
+    });
+    r.node = el("div", { class: "block" },
+      el("div", { class: "block-head" }, num, sum, del),
+      field("Mebel", el("div", {}, name, hint)),
+      el("div", { class: "actions three", style: "margin-top:0" }, field("Variant", variant), field("Soni", qty), field("Narx ($)", price)));
+    rows.push(r);
+    list.appendChild(r.node);
+    sync();
+    return r;
+  };
+  (initial && initial.length ? initial : [{}, {}, {}]).forEach((x) => addRow(x));
+  const plus = el("button", { class: "btn ghost", type: "button", on: { click: () => { const r = addRow({}); recalc(); r.name.focus(); } } }, "＋ Mebel qo'shish");
+  return {
+    node: el("div", {}, dl, list, plus, el("div", { class: "blocks-total" }, el("span", {}, "UMUMIY NARX"), totalB)),
+    items: () => rows.filter((r) => r.name.value.trim()).map((r) => ({ name: r.name.value.trim(), variant: r.variant.value,
+      qty: Number(r.qty.value), price: r.price.value === "" ? null : Number(r.price.value) })),
+    check: () => {
+      const filled = rows.filter((r) => r.name.value.trim());
+      if (!filled.length) return "Kamida bitta mebel kiriting.";
+      for (const r of filled) {
+        if (!(Number(r.qty.value) >= 1)) { r.qty.focus(); return `${r.name.value}: sonini kiriting.`; }
+        if (r.price.value === "" && !byName.get(normName(r.name.value))) { r.price.focus(); return `${r.name.value}: narxini kiriting.`; }
+      }
+      return "";
+    },
+  };
 }
 
 function newOrderSheet() {
@@ -825,7 +954,23 @@ function newOrderSheet() {
     const serial = el("input", { type: "text", maxlength: "20", placeholder: "Masalan: 001", autocomplete: "off" });
     const collectU = uzsInput({ placeholder: "Ming so'mda. Masalan: 1 850 — yig'uvchi shu summani oladi" });
     const newClient = el("input", { type: "text", maxlength: "60", placeholder: "Yangi diller nomi", class: "hidden" });
-    clientSel.addEventListener("change", () => newClient.classList.toggle("hidden", clientSel.value !== "__new"));
+    // Comfort tanlansa — bloklar (komplekt + aralash narx); boshqa dillerlarda eski oyna
+    const singleBox = el("div");
+    const multiBox = el("div", { class: "hidden" });
+    let blocks = null;
+    clientSel.addEventListener("change", async () => {
+      newClient.classList.toggle("hidden", clientSel.value !== "__new");
+      const on = isComfort(clientSel.value);
+      singleBox.classList.toggle("hidden", on);
+      multiBox.classList.toggle("hidden", !on);
+      if (on && !blocks) {
+        multiBox.appendChild(el("p", { class: "muted small" }, "Yuklanmoqda…"));
+        try {
+          blocks = blocksEditor(await comfortPrices(), m.variants || [], null);
+          clear(multiBox).appendChild(blocks.node);
+        } catch (e) { clear(multiBox).appendChild(el("p", { class: "muted" }, "Comfort narxlari yuklanmadi: " + e.message)); }
+      }
+    });
     const product = el("input", { type: "text", list: "models-dl", maxlength: "60", placeholder: "Ro'yxatdan tanlang yoki o'zingiz yozing" });
     const productHint = el("p", { class: "muted small", style: "margin:4px 0 0" }, "");
     const known = new Set(m.models.map((x) => x.replace(/[\s-]/g, "").toUpperCase()));
@@ -866,29 +1011,35 @@ function newOrderSheet() {
     const price = el("input", { type: "number", min: "0", step: "0.5", inputmode: "decimal", placeholder: "Bo'sh qoldirsangiz — ombordagi narx" });
     const due = el("input", { type: "date", value: isoToday(2), min: isoToday() });
     const comment = el("textarea", { maxlength: "500", placeholder: "Masalan: rangi oq, eshigi oynali" });
-    const btn = el("button", { class: "btn", type: "button" }, "Buyurtmani yaratish");
+    const btn = el("button", { class: "btn", type: "button" }, "BUYURTMA QABUL QILINDI");
     btn.addEventListener("click", async () => {
       const isNew = clientSel.value === "__new";
       const client = isNew ? newClient.value.trim() : clientSel.value;
       if (!client) { toast("Dillerni tanlang.", true); return; }
       if (!serial.value.trim()) { toast("Tartib raqamini kiriting.", true); serial.focus(); return; }
-      if (!product.value.trim()) { toast("Mebelni kiriting.", true); return; }
-      const body = { client_name: client, serial: serial.value.trim(), product: product.value.trim(), amount: Number(amount.value), due_date: due.value,
-        comment: comment.value, new_client: isNew, variant: [...chosen], changed };
+      const multi = isComfort(client) && blocks && !isNew;
+      if (multi) { const err = blocks.check(); if (err) { toast(err, true); return; } }
+      else if (!product.value.trim()) { toast("Mebelni kiriting.", true); return; }
+      const body = multi
+        ? { client_name: client, serial: serial.value.trim(), items: blocks.items(), due_date: due.value, comment: comment.value, changed }
+        : { client_name: client, serial: serial.value.trim(), product: product.value.trim(), amount: Number(amount.value), due_date: due.value,
+          comment: comment.value, new_client: isNew, variant: [...chosen], changed };
       if (!isNaN(collectU.value())) body.collect = collectU.value();
       if (changed && !comment.value.trim()) { toast("O'zgarishli mebel uchun izohga nimasi o'zgarganini yozing.", true); comment.focus(); return; }
-      if (price.value !== "") body.price = Number(price.value);
-      const r = await act(btn, () => api("POST", "/api/orders", body), "Buyurtma yaratildi");
+      if (!multi && price.value !== "") body.price = Number(price.value);
+      const r = await act(btn, () => api("POST", "/api/orders", body), "Buyurtma qabul qilindi");
       if (r) { close(); S.ordersScope = "active"; go("orders"); }
     });
-    return el("div", {}, el("h2", {}, "Yangi buyurtma"),
-      field("Diller", el("div", {}, clientSel, newClient)), field("Tartib raqam *", serial),
+    singleBox.append(
       field("Mebel", el("div", {}, product, dl, productHint)),
       (m.variants || []).length ? field("Variant", el("div", {}, variantBtn, variantChips)) : "",
+      el("div", { class: "actions two", style: "margin-top:0" }, field("Soni", amount), field("1 dona narxi ($)", price)));
+    return el("div", {}, el("h2", {}, "Yangi buyurtma"),
+      field("Diller", el("div", {}, clientSel, newClient)), field("Tartib raqam *", serial),
+      singleBox, multiBox,
       field("O'zgarishli mebelmi?", el("div", {}, changedBtn,
         el("p", { class: "muted small", style: "margin:4px 2px 0" }, "HA bo'lsa — buyurtma omborchi va xodimda «❗️O'zgarishli❗️» bo'limiga tushadi. Nimasi o'zgarganini izohga yozing."))),
-      el("div", { class: "actions two", style: "margin-top:0" }, field("Soni", amount), field("Muddat", due)),
-      field("1 dona narxi ($)", price),
+      field("Muddat", due),
       field("Mijozdan olinadigan qoldiq (ming so'm)", collectU.node), field("Izoh", comment), el("div", { class: "actions" }, btn));
   });
 }
@@ -1429,7 +1580,62 @@ async function settingsSection(holder) {
   holder.appendChild(block("clients", "Dillerlar ro'yxati", "Har qatorda bitta nom. Botdagi tanlov tugmalari shu ro'yxatdan olinadi."));
   holder.appendChild(block("drivers", "Haydovchilar", "Har qatorda bitta ism."));
   holder.appendChild(block("models", "Mebel modellari", "Botdagi tanlov tugmalari tartibi."));
+  holder.appendChild(el("div", { class: "section-title" }, "Comfort narxlari"));
+  holder.appendChild(el("p", { class: "muted small", style: "margin:0 4px 6px" }, "Faqat diller = Comfort bo'lgan yangi buyurtmada o'zi qo'yiladi. Boshqa dillerlarda katalog narxi amal qiladi."));
+  holder.appendChild(el("button", { class: "btn ghost", type: "button", on: { click: () => comfortPricesSheet() } }, "💲 Comfort narxlarini ko'rish va o'zgartirish"));
   holder.appendChild(block("variants", "Buyurtma variantlari", "Yangi buyurtmada «Tanlang» tugmasi ostidagi variantlar (masalan: Matrasli, Kapotli). Tanlanmasa — bazoviy."));
+}
+
+async function comfortPricesSheet() {
+  let data;
+  try { data = await api("GET", "/api/comfort/prices"); } catch (e) { toast(e.message, true); return; }
+  COMFORT_PRICES = data.items;
+  sheet((close) => {
+    const search = el("input", { type: "search", placeholder: "Qidirish: BF 07, krovat, D 100, prixojka" });
+    const kindSel = el("select", {}, el("option", { value: "" }, "Hammasi"), Object.entries(data.kinds).map(([k, v]) => el("option", { value: k }, v)));
+    const list = el("div", { class: "list" });
+    const draw = () => {
+      const q = normName(search.value);
+      clear(list);
+      const rows = data.items.filter((p) => (!kindSel.value || p.kind === kindSel.value) && (!q || normName(p.name).includes(q)));
+      if (!rows.length) { list.appendChild(empty("Topilmadi.")); return; }
+      rows.slice(0, 200).forEach((p) => {
+        const inp = el("input", { type: "number", min: "0", step: "0.5", inputmode: "decimal", value: String(p.price), class: "price-inp" });
+        const save = el("button", { class: "btn ghost small-btn", type: "button" }, "Saqlash");
+        save.addEventListener("click", async () => {
+          const r = await act(save, () => api("PUT", `/api/comfort/prices/${encodeURIComponent(p.key)}`, { price: Number(inp.value) }), `${p.name}: ${money(Number(inp.value))}`);
+          if (r) p.price = r.price;
+        });
+        const del = el("button", { class: "icon-btn", type: "button", title: "O'chirish", "aria-label": "O'chirish" }, "🗑");
+        del.addEventListener("click", async () => {
+          if (!(await confirmDlg(`«${p.name}» Comfort ro'yxatidan olib tashlansinmi?`))) return;
+          if (await act(del, () => api("DELETE", `/api/comfort/prices/${encodeURIComponent(p.key)}`), "O'chirildi")) {
+            data.items = data.items.filter((x) => x.key !== p.key); COMFORT_PRICES = data.items; draw();
+          }
+        });
+        list.appendChild(el("div", { class: "row price-row" },
+          el("div", { class: "grow" }, el("div", { style: "font-weight:600" }, p.name),
+            el("div", { class: "sub" }, `${data.kinds[p.kind] || p.kind}${p.stock ? " · omborda sanaladi" : ""}`)),
+          inp, save, del));
+      });
+    };
+    search.addEventListener("input", draw);
+    kindSel.addEventListener("change", draw);
+    const nName = el("input", { type: "text", maxlength: "60", placeholder: "Masalan: BF 100 yoki D 007" });
+    const nKind = el("select", {}, Object.entries(data.kinds).map(([k, v]) => el("option", { value: k }, v)));
+    const nPrice = el("input", { type: "number", min: "0", step: "0.5", inputmode: "decimal", placeholder: "$" });
+    const add = el("button", { class: "btn", type: "button" }, "＋ Qo'shish");
+    add.addEventListener("click", async () => {
+      const r = await act(add, () => api("POST", "/api/comfort/prices", { name: nName.value, kind: nKind.value, price: Number(nPrice.value) }), "Qo'shildi");
+      if (r) { data.items.push(r); COMFORT_PRICES = data.items; nName.value = ""; nPrice.value = ""; search.value = r.name; draw(); }
+    });
+    draw();
+    return el("div", {}, el("h2", {}, "Comfort narxlari"),
+      el("div", { class: "actions two", style: "margin-top:0" }, field("Qidirish", search), field("Turi", kindSel)), list,
+      el("div", { class: "section-title" }, "Yangi narx qo'shish"),
+      el("div", { class: "actions three", style: "margin-top:0" }, field("Nomi", nName), field("Turi", nKind), field("Narx ($)", nPrice)),
+      el("div", { class: "actions" }, add));
+  });
 }
 
 /* ================= YETKAZILGANLAR HISOBOTI (admin) ================= */
@@ -1671,7 +1877,8 @@ function wOrderSheet(o) {
       o.comment ? [el("dt", {}, "Izoh"), el("dd", {}, o.comment)] : null,
       el("dt", {}, "Olinadigan qoldiq"), el("dd", {}, o.left_uzs != null ? el("b", {}, uzs(o.left_uzs)) : "Belgilanmagan"),
       el("dt", {}, "Yuborildi"), el("dd", {}, fdate(o.assigned_at)));
-    const box = el("div", {}, el("div", { class: "code-big" }, `${o.serial ? "№" + o.serial + " · " : ""}${plabel(o)} × ${o.amount}`));
+    const box = el("div", {}, el("div", { class: "code-big" }, `${o.serial ? "№" + o.serial + " · " : ""}${otitle(o)}`),
+      isMulti(o) ? itemsList(o.items, false) : null);
     // Tugallanmagan mebel: oldingi yig'uvchi izohi va qolgan summa
     if (defect) {
       box.appendChild(el("div", { class: "unread-banner", style: "display:block" },
@@ -1985,7 +2192,7 @@ function dOrderCard(o) {
   return el("button", { type: "button", class: `order ${edgeClass(o.status)}${o.overdue ? " late" : ""}${isNew ? " unread" : ""}`,
     on: { click: (e) => { if (isNew) { markSeen([o.id]); e.currentTarget.classList.remove("unread"); e.currentTarget.querySelector(".newtag")?.remove(); } dOrderSheet(o); } } },
     unreadTag(o),
-    el("div", {}, el("span", { class: "code" }, plabel(o)), el("span", { class: "qty" }, `× ${o.amount}`),
+    el("div", {}, el("span", { class: "code" }, plabel(o)), isMulti(o) ? null : el("span", { class: "qty" }, `× ${o.amount}`),
       el("span", { style: "margin-left:8px" }, el("span", { class: `badge ${edgeClass(o.status)}` }, o.status))),
     el("div", { class: "line2" },
       el("span", { class: "client" }, o.total_price ? money(o.total_price) : (o.own ? "Siz bergansiz" : "Zavod yaratgan")),
@@ -1997,9 +2204,9 @@ function dOrderSheet(o) {
   sheet((close) => {
     const kv = el("dl", { class: "kv" },
       el("dt", {}, "Holati"), el("dd", {}, el("span", { class: `badge ${edgeClass(o.status)}` }, o.status)),
-      el("dt", {}, "Soni"), el("dd", {}, `${o.amount} ta`),
+      isMulti(o) ? null : [el("dt", {}, "Soni"), el("dd", {}, `${o.amount} ta`)],
       el("dt", {}, "Muddat"), el("dd", { class: o.overdue ? "pos" : "" }, fdate(o.due_date)),
-      o.total_price ? [el("dt", {}, "Narxi"), el("dd", {}, `${money(o.price)} × ${o.amount} = ${money(o.total_price)}`)] : null,
+      o.total_price && !isMulti(o) ? [el("dt", {}, "Narxi"), el("dd", {}, `${money(o.price)} × ${o.amount} = ${money(o.total_price)}`)] : null,
       o.comment ? [el("dt", {}, "Izoh"), el("dd", {}, o.comment)] : null,
       o.driver ? [el("dt", {}, "Yetkazdi"), el("dd", {}, o.driver)] : null,
       o.delivered_at ? [el("dt", {}, "Yetkazilgan"), el("dd", {}, fdate(o.delivered_at))] : null,
@@ -2015,7 +2222,7 @@ function dOrderSheet(o) {
     } else if (o.status === "Tayyorlanmoqda" && !o.own) {
       actions.appendChild(el("p", { class: "muted small" }, "Bu buyurtmani zavod yaratgan — bekor qilish uchun admin bilan bog'laning."));
     }
-    return el("div", {}, el("div", { class: "code-big" }, `${plabel(o)} × ${o.amount}`), kv, actions);
+    return el("div", {}, el("div", { class: "code-big" }, otitle(o)), isMulti(o) ? itemsList(o.items, true) : null, kv, actions);
   });
 }
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from ..store import Store
 from .catalog import CatalogService
+from .comfort import ComfortPriceService
 from .errors import Conflict, NotFound, ServiceError
 from .finance import FinanceService
 from .inventory import InventoryService
@@ -22,6 +23,8 @@ class Services:
         self.catalog = CatalogService(store)
         self.inventory = InventoryService(store)
         self.finance = FinanceService(store, self.catalog)
+        self.comfort = ComfortPriceService(store)
+        self.finance.comfort = self.comfort   # buyurtma servisi Comfort narxlarini shu orqali oladi
         self.orders = OrderService(store, self.inventory, self.finance)
         self.reports = ReportService(store, self.finance)
         self.sessions = SessionService(store)

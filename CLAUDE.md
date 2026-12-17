@@ -84,6 +84,12 @@ UI'da yashirish yetarli emas. Narx omborchiga sizib chiqmasligini test bilan tek
   (naqd, izoh majburiy) / 💳 Kartaga olindi (karta + naqd alohida, skrinshot majburiy; jami ≠ qoldiq bo'lsa izoh).
 - **«Qoldiq summadagi o'zgarishlar» (TZ v4 16, A varianti):** pul darhol yoziladi; admin/omborchi «Tasdiqlash»
   (tekshirildi) yoki sabab bilan «Rad etish» — yig'uvchi «Tahrirlash» orqali to'g'rilaydi.
+- **Comfort narxlari (TZ v5):** faqat «Yangi buyurtma» da diller = Comfort bo'lganda zakaz bloklar bilan ochiladi
+  (Mebel + Variant + Soni + Narx, «＋» bilan ko'payadi, UMUMIY NARX avtomatik). Narx `services/comfort.py` ro'yxatidan
+  (komplekt, qismlar: shkaf/krovat/tryumo/tumba, alohida shkaflar, prixojkalar) o'zi qo'yiladi; admin o'zgartira oladi
+  (Sozlamalar → Comfort narxlari). Boshqa dillerlarda eski katalog narxi. Zakaz: `items[]` + `total_price`, bitta tartib
+  raqam/qoldiq/yig'uvchi. Omborda faqat butun mebel (komplekt, alohida shkaf, prixojka) sanaladi, qismlar sanalmaydi.
+  Narx zakaz ochilgan paytdagisi bo'lib qotadi. Item narxlari omborchi/xodim/yig'uvchiga berilmaydi (`public_items`).
 - **O'zgarishli mebel** belgisini admin qo'yadi; u omborchi/xodimda «O'zgarishli» bo'limiga tushadi.
 - **Admin/omborchi buyurtma bo'limlari:** Faol, O'zgarishli, Muddati o'tgan, Tayyor, Yig'uvchida,
   Qaytgan mebellar, Tugallanmagan, Yetkazilgan, Bekor qilingan.

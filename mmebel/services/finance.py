@@ -166,6 +166,7 @@ def compute_account(client: str, orders: dict, history: dict | None, products: d
 
 class FinanceService:
     def __init__(self, store: Store, catalog):
+        self.comfort = None   # ComfortPriceService (Services da ulanadi)
         self.store = store
         self.catalog = catalog
 
