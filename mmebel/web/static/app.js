@@ -950,8 +950,23 @@ function newOrderSheet() {
   sheet((close) => {
     const clientSel = el("select", {}, el("option", { value: "" }, "— Dillerni tanlang —"),
       (m.clients || []).map((c) => el("option", { value: c }, c)), el("option", { value: "__new" }, "+ Yangi diller"));
-    // Tartib raqam qo'lda kiritiladi (avtomatik berilmaydi); bitta diller ichida takrorlanmaydi
-    const serial = el("input", { type: "text", maxlength: "20", placeholder: "Masalan: 001", autocomplete: "off" });
+    // Tartib raqam: diller tanlanganda shu dillerdagi eng katta raqam + 1 o'zi tushadi, admin o'zgartira oladi
+    const serial = el("input", { type: "text", maxlength: "20", placeholder: "Avval dillerni tanlang", autocomplete: "off" });
+    const serialHint = el("p", { class: "muted small", style: "margin:4px 2px 0" }, "");
+    let serialAuto = "";   // oxirgi avtomatik qo'yilgan qiymat — admin o'zi yozgan raqam ustidan yozilmaydi
+    let serialReq = 0;
+    const suggestSerial = async (client) => {
+      if (!client || client === "__new") { if (serial.value === serialAuto) serial.value = ""; serialAuto = ""; serialHint.textContent = ""; return; }
+      const req = ++serialReq;
+      try {
+        const r = await api("GET", `/api/serial/next?client=${encodeURIComponent(client)}`);
+        if (req !== serialReq) return;
+        if (serial.value.trim() === "" || serial.value === serialAuto) {
+          serial.value = r.serial; serialAuto = r.serial;
+          serialHint.textContent = r.serial === "1" ? "Bu dillerda hali raqamli zakaz yo'q." : `Avtomatik: oxirgi raqam ${Number(r.serial) - 1} → ${r.serial}. Kerak bo'lsa o'zgartiring.`;
+        }
+      } catch (e) { serialHint.textContent = ""; }
+    };
     const collectU = uzsInput({ placeholder: "Ming so'mda. Masalan: 1 850 — yig'uvchi shu summani oladi" });
     const newClient = el("input", { type: "text", maxlength: "60", placeholder: "Yangi diller nomi", class: "hidden" });
     // Comfort tanlansa — bloklar (komplekt + aralash narx); boshqa dillerlarda eski oyna
@@ -960,6 +975,7 @@ function newOrderSheet() {
     let blocks = null;
     clientSel.addEventListener("change", async () => {
       newClient.classList.toggle("hidden", clientSel.value !== "__new");
+      suggestSerial(clientSel.value);
       const on = isComfort(clientSel.value);
       singleBox.classList.toggle("hidden", on);
       multiBox.classList.toggle("hidden", !on);
@@ -1035,7 +1051,7 @@ function newOrderSheet() {
       (m.variants || []).length ? field("Variant", el("div", {}, variantBtn, variantChips)) : "",
       el("div", { class: "actions two", style: "margin-top:0" }, field("Soni", amount), field("1 dona narxi ($)", price)));
     return el("div", {}, el("h2", {}, "Yangi buyurtma"),
-      field("Diller", el("div", {}, clientSel, newClient)), field("Tartib raqam *", serial),
+      field("Diller", el("div", {}, clientSel, newClient)), field("Tartib raqam *", el("div", {}, serial, serialHint)),
       singleBox, multiBox,
       field("O'zgarishli mebelmi?", el("div", {}, changedBtn,
         el("p", { class: "muted small", style: "margin:4px 2px 0" }, "HA bo'lsa — buyurtma omborchi va xodimda «❗️O'zgarishli❗️» bo'limiga tushadi. Nimasi o'zgarganini izohga yozing."))),

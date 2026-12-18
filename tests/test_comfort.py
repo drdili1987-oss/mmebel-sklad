@@ -110,3 +110,34 @@ async def test_delivered_multi_order_goes_to_debt(client):  # noqa: F811
     assert r.status == 200, await r.text()
     acc = await services.finance.account("Comfort")
     assert acc.to_dict()["debt"] == 99 + 65
+
+
+async def test_next_serial_suggestion(client):  # noqa: F811
+    async def nxt(c="Comfort", who=ADMIN):
+        r = await client.get(f"/api/serial/next?client={c}", headers=hdr(who))
+        return r.status, (await r.json()).get("serial")
+
+    assert await nxt() == (200, "1")
+    assert (await nxt(who=OMBOR))[0] == 403
+    for sn in ("98", "100", "99"):
+        assert (await mk(client, blocks(("BF 07 · krovat", "", 1, None)), serial=sn)).status == 201
+    assert await nxt() == (200, "101")
+    assert await nxt("Umid") == (200, "1")          # boshqa diller — o'z raqamlashi
+    # eski raqamni (50) qayta yozish eng katta raqamni o'zgartirmaydi
+    r = await mk(client, blocks(("BF 07 · krovat", "", 1, None)), serial="50")
+    assert r.status == 201
+    assert await nxt() == (200, "101")
+    # 100-zakaz arxivga o'tsa ham (orders dan chiqsa) raqamlash orqaga ketmaydi
+    services = client.app["services"]
+    for oid, o in (await services.orders.all()).items():
+        if o.get("serial") == "100":
+            await services.store.delete(f"orders/{oid}")
+    assert await nxt() == (200, "101")
+    # tahrirda kattaroq raqam qo'yilsa — keyingisi undan davom etadi
+    oid50 = next(k for k, o in (await services.orders.all()).items() if o.get("serial") == "50")
+    r = await client.patch(f"/api/orders/{oid50}", headers=hdr(ADMIN), json={"serial": "150"})
+    assert r.status == 200, await r.text()
+    assert await nxt() == (200, "151")
+    # nol bilan yozilgan raqam formati saqlanadi; harfli raqamlar hisobga olinmaydi
+    assert (await mk(client, blocks(("BF 07 · krovat", "", 1, None)), serial="A-7")).status == 201
+    assert await nxt() == (200, "151")

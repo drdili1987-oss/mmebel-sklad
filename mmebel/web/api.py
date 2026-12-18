@@ -857,6 +857,14 @@ async def user_revoke(request):
     return web.json_response({"ok": True})
 
 
+# ================= Keyingi tartib raqam (faqat admin) =================
+@routes.get("/api/serial/next")
+@requires(ROLE_ADMIN)
+async def serial_next(request):
+    client = request.query.get("client", "")
+    return web.json_response({"serial": await S(request).orders.next_serial(client)})
+
+
 # ================= Comfort narxlari (faqat admin) =================
 @routes.get("/api/comfort/prices")
 @requires(ROLE_ADMIN)

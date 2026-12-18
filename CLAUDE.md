@@ -60,7 +60,9 @@ UI'da yashirish yetarli emas. Narx omborchiga sizib chiqmasligini test bilan tek
   kassa va xarajatlar — **so'mda**, **«ming so'm»** da kiritiladi (48 534 = 48 534 000 so'm), chegara 100 000 000 so'm.
   So'm joriy kurs bilan $ ga o'girilib qotadi (diller qarzidan ayirish uchun). Kurs va $ ekvivalentini faqat admin ko'radi;
   yig'uvchi va omborchi dollarni umuman ko'rmaydi.
-- **Tartib raqam** zakaz ochishda qo'lda kiritiladi (avtomatik emas), bitta diller ichida takrorlanmaydi.
+- **Tartib raqam:** diller tanlanganda shu dillerdagi eng katta raqam + 1 avtomatik taklif qilinadi
+  (`orders.next_serial`, eng kattasi `serial_last/{diller}` da saqlanadi — arxivdan keyin ham orqaga ketmaydi);
+  admin o'zgartira oladi. Eski raqamni (masalan, 50) qayta yozish taklifni kamaytirmaydi. Bitta diller ichida takrorlanmaydi.
 - **Admin kiritgan narx** (o'zgarishli mebel uchun ham) katalog narxi bilan almashib ketmasligi kerak.
 - **Diller qarzi** = yetkazilgan buyurtmalar narxi − to'lovlar. Buyurtmaga bog'lanmagan (umumiy) to'lov
   «To'landi» bosilganda avval shu buyurtmani yopishga ketadi (ikki marta ayirilmasin).

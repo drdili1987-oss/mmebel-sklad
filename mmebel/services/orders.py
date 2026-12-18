@@ -216,6 +216,7 @@ class OrderService:
         except Exception:
             await self.inventory.release(pid, deducted)  # omborni qaytarib qo'yamiz
             raise
+        await self._remember_serial(client_name, serial_txt)
         await self._audit(actor_id, oid, "create", {"amount": qty, "client": client_name})
         return dict(record, product_name=(product_rec or {}).get("nomi", pid),
                     product_model=(product_rec or {}).get("modeli", ""))
@@ -311,6 +312,7 @@ class OrderService:
         except Exception:
             await self._release_items(parsed)
             raise
+        await self._remember_serial(client_name, serial_txt)
         await self._audit(actor_id, oid, "create", {"items": len(parsed), "client": client_name,
                                                     "total": record["total_price"]})
         return dict(record, product_name=record["product_id"], product_model="")
@@ -340,6 +342,51 @@ class OrderService:
             raise ServiceError("Mijozdan olinadigan qoldiq summasi noto'g'ri.")
         rate = await self.finance.current_rate()
         return to_usd(v, rate), int(round(v * 1000))
+
+    # ---------- tartib raqam: keyingisini taklif qilish ----------
+    @staticmethod
+    def _serial_num(txt) -> int | None:
+        t = str(txt or "").strip()
+        return int(t) if t.isdigit() and len(t) <= 9 else None
+
+    @staticmethod
+    def _serial_key(client_name: str) -> str:
+        return clean_text(client_name, 80).strip().lower()
+
+    async def _remember_serial(self, client_name: str, serial_txt: str) -> None:
+        """Diller bo'yicha eng katta raqamni saqlaydi (zakaz arxivga o'tsa ham raqamlash orqaga ketmasin)."""
+        n = self._serial_num(serial_txt)
+        key = self._serial_key(client_name)
+        if n is None or not key or not is_valid_key(key):
+            return
+
+        def tx(cur):
+            cur_n = cur.get("n", 0) if isinstance(cur, dict) else 0
+            if n <= cur_n:
+                return cur
+            return {"n": n, "width": len(str(serial_txt).strip()), "at": now_str()}
+
+        await run_tx(self.store, f"serial_last/{key}", tx)
+
+    async def next_serial(self, client_name: str) -> str:
+        """Keyingi tartib raqam = shu dillerdagi eng katta raqam + 1. O'chirib qayta yozilgan eski raqam
+        (masalan, 50) hisobni kamaytirmaydi. Bekor qilingan zakaz raqami qayta ishlatiladi."""
+        key = self._serial_key(client_name)
+        if not key or not is_valid_key(key):
+            return ""
+        best, width = 0, 0
+        saved = await self.store.get(f"serial_last/{key}")
+        if isinstance(saved, dict) and isinstance(saved.get("n"), int):
+            best, width = saved["n"], int(saved.get("width") or 0)
+        for o in (await self.all()).values():
+            if o.get("status") == ST_CANCELLED or order_client(o).lower() != key:
+                continue
+            n = self._serial_num(o.get("serial"))
+            if n is not None and n > best:
+                best, width = n, len(str(o.get("serial")).strip())
+        if not best:
+            return "1"
+        return str(best + 1).zfill(width)   # «007» → «008»
 
     async def _check_serial(self, serial, client_name: str, exclude_id: str | None = None) -> str:
         """Tartib raqam qo'lda kiritiladi; bitta diller ichida takrorlanmaydi."""
@@ -555,6 +602,8 @@ class OrderService:
             return dict(order, _changes={})
         updates["updated_at"] = now_str()
         await self.store.update(f"orders/{order_id}", updates)
+        if updates.get("serial"):
+            await self._remember_serial(order_client(order), updates["serial"])
         await self._audit(actor_id, order_id, "edit", changes)
         return dict(order, **updates, _changes=changes)
 
